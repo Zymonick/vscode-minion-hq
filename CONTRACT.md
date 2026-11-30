@@ -37,7 +37,11 @@ message above its rows and keeps its layout during refreshes.
 
 A `pr-N` worktree row starts collapsed until the user opens it; other rows start
 open. Opening a worktree row also opens its Vs master section, whatever state that
-section was left in. Collapse All and Expand All set every worktree, section,
+section was left in. When the active terminal changes to a terminal of a PR
+row (see Terminals in rows), or the PR row of the active terminal appears, that
+row, its Vs master section and its header open once. A row that the user
+collapses again stays collapsed until the active terminal changes again; other
+rows keep their state. Collapse All and Expand All set every worktree, section,
 and commit at once; expanded commits load their files once.
 
 ## Sections
@@ -263,7 +267,8 @@ changes do not open duplicate terminals:
 sends no prompt other than the `continue` of a click-resumed session or of a
 restored session whose last turn did not finish, and starts no CI run or
 agent work by itself. Clicking the
-control never toggles the row. Look a PR's session up on click, never during
+control never toggles the row; the terminal that it shows opens the row as
+[Expansion](#expansion) describes. Look a PR's session up on click, never during
 refresh, polling, or agent scans.
 
 ## Claude session restore

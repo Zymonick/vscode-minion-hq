@@ -227,3 +227,43 @@ test('a narrow row truncates markers before the worktree label and keeps names, 
   assert.ok(shrink('.prst', css) >= 1e3 * shrink('.pr-conflicts', css));
   assert.ok(shrink('.pr-conflicts', css) >= 1e3 * shrink('.hdr .dim', css));
 });
+
+test('the PR row of the active terminal opens once for each change of that terminal', () => {
+  const v = view();
+  const rows = [{ ...repo('/kylie'), name: 'kylie' },
+    { ...repo('/pr-3'), name: 'pr-3', pr: { serial: 3 }, postponed: true },
+    { ...repo('/pr-5'), name: 'pr-5', pr: { serial: 5 } }];
+  const terms = (active) => [{ key: '1', name: '✳ pr-3', repoPath: '/pr-3', active: active === '1' },
+    { key: '2', name: '✳ pr-5', repoPath: '/pr-5', active: active === '2' },
+    { key: '3', name: 'bash local', repoPath: null, active: active === '3' }];
+  v.send({ type: 'data', repos: rows, terminals: terms('3') });
+  assert.equal(v.saved(), undefined);
+  assert.doesNotMatch(v.root.innerHTML, /data-act="t\|s\|\/pr-/);
+
+  v.send({ type: 'terminals', terminals: terms('1') });
+  assert.equal(v.saved().collapsed['r|/pr-3'], false);
+  assert.equal(v.saved().collapsed['s|/pr-3|vsmaster'], false);
+  assert.equal(v.saved().collapsed['p|~postponed'], false);
+  assert.match(v.root.innerHTML, /data-act="t\|s\|\/pr-3\|vsmaster\|0"/);
+  assert.doesNotMatch(v.root.innerHTML, /data-act="t\|s\|\/pr-5\|/);
+
+  const click = (act) => v.events.click({ target: { closest: (s) => s === '.row' ? { dataset: { act } } : null } });
+  click('t|r|/pr-3|1');
+  v.send({ type: 'terminals', terminals: terms('1') });
+  v.send({ type: 'data', repos: rows, terminals: terms('1') });
+  assert.equal(v.saved().collapsed['r|/pr-3'], true);
+
+  v.send({ type: 'terminals', terminals: terms('2') });
+  assert.equal(v.saved().collapsed['r|/pr-3'], true);
+  assert.equal(v.saved().collapsed['r|/pr-5'], false);
+  v.send({ type: 'terminals', terminals: terms('1') });
+  assert.equal(v.saved().collapsed['r|/pr-3'], false);
+});
+
+test('the PR row of the active terminal opens when the row arrives after the terminal', () => {
+  const v = view();
+  const term = [{ key: '1', name: '✳ pr-5', repoPath: '/pr-5', active: true }];
+  v.send({ type: 'data', repos: [{ ...repo('/kylie'), name: 'kylie' }], terminals: term });
+  v.send({ type: 'data', repos: [{ ...repo('/kylie'), name: 'kylie' }, { ...repo('/pr-5'), name: 'pr-5', pr: { serial: 5 } }], terminals: term });
+  assert.equal(v.saved().collapsed['r|/pr-5'], false);
+});

@@ -1707,6 +1707,23 @@ function show(root, h) {
   root.innerHTML = h;
 }
 
+// The PR row of the active terminal opens, with its Vs master section and its
+// header, once each time the active terminal or its PR row changes, so a row
+// that the user collapses again stays collapsed.
+let openedFor = null;
+function openActiveRow() {
+  const t = terminals.find((o) => o.active);
+  const r = t && t.repoPath && repos.find((o) => o.pr && o.repoPath === t.repoPath);
+  const id = r ? t.key + '|' + r.repoPath : null;
+  if (id === openedFor) return;
+  openedFor = id;
+  if (!r) return;
+  state.collapsed['r|' + r.repoPath] = false;
+  state.collapsed['s|' + r.repoPath + '|vsmaster'] = false;
+  state.collapsed['p|' + groupKey(r)] = false;
+  vscode.setState(state);
+}
+
 function render() {
   const root = document.getElementById('root');
   if (!repos.length) {
@@ -1957,9 +1974,11 @@ window.addEventListener('message', (ev) => {
     agents = m.agents || {};
     terminals = m.terminals || [];
     repos = m.repos;
+    openActiveRow();
     render();
   } else if (m.type === 'terminals') {
     terminals = m.terminals;
+    openActiveRow();
     render();
   }
   else if (m.type === 'commitFiles') {

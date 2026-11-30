@@ -2354,6 +2354,16 @@ function claudeTerminal(cwd, args, env) {
   return vscode.window.createTerminal({ cwd, ...(env && { env }), shellPath: '/bin/bash', shellArgs: ['-ic', line] });
 }
 
+// New Claude Session (Ctrl+Alt+N): a new claude in the window's first folder,
+// with no PR, so its first prompt decides the PR.
+function newClaudeSession() {
+  if (!agentExecutable('claude')) {
+    vscode.window.showErrorMessage('Minion HQ: the claude CLI is not on PATH or in ~/.local/bin');
+    return;
+  }
+  claudeTerminal(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir(), []).show();
+}
+
 // The process start time of pid in clock ticks after boot, or null.
 function startTicks(pid) {
   try { return +procStat(pid).start; } catch { return null; }
@@ -3439,6 +3449,7 @@ function activate(context) {
   vscode.commands.executeCommand('setContext', 'scmDiffStats.loading', provider.loading);
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.loading', () => {}));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.refresh', () => provider.refresh()));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', newClaudeSession));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.collapseAll', () => provider.setExpansion('collapse')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.expandAll', () => provider.setExpansion('expand')));
   context.subscriptions.push(

@@ -407,6 +407,13 @@ that the rows do not show yet in opening order, and wrap around. They skip a
 `hideFromUser` terminal. Without an active terminal they start at the first
 or last terminal. Without another idle terminal they change nothing.
 
+Ctrl+Alt+N (Cmd+Alt+N on a Mac) runs `New Claude Session` in any part of the
+window. It starts `claude` as [Claude per PR](#claude-per-pr) does, without
+`MINION_HQ_CLAUDE_PR`, in the first workspace folder (else the home folder),
+and focuses the terminal. Without the `claude` CLI it shows an error and opens
+no terminal. In a terminal, the key runs the command only when
+`terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`.
+
 ## Background Claude sessions
 
 `claude --bg`, as `/fork-pr` runs it, starts a Claude session without a

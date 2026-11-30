@@ -73,7 +73,7 @@ function fixture(t) {
     TerminalExitReason: { Unknown: 0, Shutdown: 1, Process: 2, User: 3, Extension: 4 },
   };
   const env = { ...process.env, HOME: home, PATH: bin };
-  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, claudeTmux, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux });', {
+  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, claudeTmux, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession });', {
     module: { exports: {} }, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
     process: Object.assign(Object.create(process), { env }),
     require: (name) => name === 'vscode' ? vscode : require(name),
@@ -163,6 +163,17 @@ test('without a Claude session, a new one starts in the worktree with nothing se
   await f.click();
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.repo, env: { MINION_HQ_CLAUDE_PR: f.repo },
     shellPath: '/bin/bash', shellArgs: ['-ic', 'claude'] }]);
+});
+
+test('New Claude Session starts claude without a PR in the first folder, or names the missing CLI', async (t) => {
+  const f = fixture(t);
+  f.newClaudeSession();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.workspace, shellPath: '/bin/bash', shellArgs: ['-ic', 'claude'] }]);
+  assert.deepEqual(f.shown, ['claude']);
+  fs.rmSync(f.claude);
+  f.newClaudeSession();
+  assert.equal(f.created.length, 1);
+  assert.deepEqual(f.errors, ['Minion HQ: the claude CLI is not on PATH or in ~/.local/bin']);
 });
 
 test("new Claude terminals keep Claude's live title and stay attached to their PR", async (t) => {

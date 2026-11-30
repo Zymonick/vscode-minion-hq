@@ -39,9 +39,10 @@ A `pr-N` worktree row starts collapsed until the user opens it; other rows start
 open. Opening a worktree row also opens its Vs master section, whatever state that
 section was left in. When the active terminal changes to a terminal of a PR
 row (see Terminals in rows), or the PR row of the active terminal appears, that
-row, its Vs master section and its header open once. A row that the user
-collapses again stays collapsed until the active terminal changes again; other
-rows keep their state. Collapse All and Expand All set every worktree, section,
+row, its Vs master section and its header open once. At the next change of
+the active terminal the row collapses again, and so does its header when this
+opening opened it. A row that the user collapses while its terminal is active
+stays collapsed until the active terminal changes; other rows keep their state. Collapse All and Expand All set every worktree, section,
 and commit at once; expanded commits load their files once.
 
 ## Sections

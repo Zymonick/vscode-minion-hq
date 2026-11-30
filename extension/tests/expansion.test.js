@@ -228,7 +228,7 @@ test('a narrow row truncates markers before the worktree label and keeps names, 
   assert.ok(shrink('.pr-conflicts', css) >= 1e3 * shrink('.hdr .dim', css));
 });
 
-test('the PR row of the active terminal opens once for each change of that terminal', () => {
+test('the PR row of the active terminal opens once for each change of that terminal and collapses at the next change', () => {
   const v = view();
   const rows = [{ ...repo('/kylie'), name: 'kylie' },
     { ...repo('/pr-3'), name: 'pr-3', pr: { serial: 3 }, postponed: true },
@@ -255,9 +255,29 @@ test('the PR row of the active terminal opens once for each change of that termi
 
   v.send({ type: 'terminals', terminals: terms('2') });
   assert.equal(v.saved().collapsed['r|/pr-3'], true);
+  assert.equal(v.saved().collapsed['p|~postponed'], true);
   assert.equal(v.saved().collapsed['r|/pr-5'], false);
   v.send({ type: 'terminals', terminals: terms('1') });
   assert.equal(v.saved().collapsed['r|/pr-3'], false);
+  assert.equal(v.saved().collapsed['r|/pr-5'], true);
+  v.send({ type: 'terminals', terminals: terms('3') });
+  assert.equal(v.saved().collapsed['r|/pr-3'], true);
+  assert.equal(v.saved().collapsed['p|~postponed'], true);
+  assert.doesNotMatch(v.root.innerHTML, /data-act="t\|s\|\/pr-/);
+});
+
+test('leaving a PR row keeps a header open that the user opened', () => {
+  const v = view();
+  const rows = [{ ...repo('/pr-3'), name: 'pr-3', pr: { serial: 3 }, postponed: true }];
+  const terms = (active) => [{ key: '1', name: '✳ pr-3', repoPath: '/pr-3', active },
+    { key: '2', name: 'bash local', repoPath: null, active: !active }];
+  v.send({ type: 'data', repos: rows, terminals: terms(false) });
+  const click = (act) => v.events.click({ target: { closest: (s) => s === '.row' ? { dataset: { act } } : null } });
+  click('t|p|~postponed|1');
+  v.send({ type: 'terminals', terminals: terms(true) });
+  v.send({ type: 'terminals', terminals: terms(false) });
+  assert.equal(v.saved().collapsed['r|/pr-3'], true);
+  assert.equal(v.saved().collapsed['p|~postponed'], false);
 });
 
 test('the PR row of the active terminal opens when the row arrives after the terminal', () => {

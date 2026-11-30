@@ -418,104 +418,6 @@ function originFrom(value, serial) {
   return /^[1-9][0-9]*$/.test(value || '') && +value !== serial ? +value : null;
 }
 
-// ── Screenshots ─────────────────────────────────────────────────────────────
-// `ci preview N shots` keeps each PR's before/after set in kylie-shots/PR_N,
-// beside the worktrees folder; visibility checks add images in its subfolders.
-const SHOT_EXTS = new Set(['.png', '.webp', '.jpg', '.jpeg', '.gif']);
-
-function shotsDir(repoPath, serial) {
-  return path.join(path.dirname(path.dirname(repoPath)), 'kylie-shots', 'PR_' + serial);
-}
-
-// The set's images relative to its folder, from the folder and its direct
-// subfolders, in natural order.
-function shotImages(dir) {
-  const found = [];
-  const visit = (rel, depth) => {
-    let entries;
-    try { entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      const name = rel ? rel + '/' + e.name : e.name;
-      if (e.isDirectory() && !depth) visit(name, 1);
-      else if (e.isFile() && SHOT_EXTS.has(path.extname(e.name).toLowerCase())) found.push(name);
-    }
-  };
-  visit('', 0);
-  return found.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-}
-
-// The row control's facts: image count and when CI took the set. Null without images.
-function shotsSummary(repoPath, serial) {
-  const dir = shotsDir(repoPath, serial);
-  const images = shotImages(dir).length;
-  if (!images) return null;
-  let taken = null;
-  try { taken = JSON.parse(fs.readFileSync(path.join(dir, 'shots.json'), 'utf8')).taken; } catch {}
-  return { images, taken: typeof taken === 'string' ? taken : null };
-}
-
-// An image of the set named relative to its folder; null for anything else.
-function shotFile(dir, rel) {
-  if (typeof rel !== 'string' || !rel || path.isAbsolute(rel)) return null;
-  const file = path.resolve(dir, rel);
-  const inside = path.relative(dir, file);
-  if (!inside || inside.startsWith('..') || !SHOT_EXTS.has(path.extname(file).toLowerCase())) return null;
-  try { return fs.statSync(file).isFile() ? file : null; } catch { return null; }
-}
-
-function escHtml(s) {
-  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
-
-function unescHtml(s) {
-  return s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (all, name) => (
-    { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[name]));
-}
-
-// A Windows path as a file URL: \\wsl.localhost\Ubuntu\x → file://wsl.localhost/Ubuntu/x.
-function windowsFileUrl(winPath) {
-  const parts = winPath.split('\\').map((part) => /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part));
-  return (winPath.startsWith('\\\\') ? 'file:' : 'file:///') + parts.join('/');
-}
-
-function windowsPath(p) {
-  return new Promise((resolve, reject) => {
-    cp.execFile('wslpath', ['-w', p], (err, stdout) => err ? reject(err) : resolve(stdout.trim()));
-  });
-}
-
-// CI's index.html with its relative image links pointing into the set folder
-// at dirUrl, followed by any image it does not show, such as clicked states.
-// The policy blocks everything else; a click opens the image full size.
-function shotsPage(dir, dirUrl, title) {
-  const uri = (file) => escHtml(dirUrl + '/' + path.relative(dir, file).split(path.sep).map(encodeURIComponent).join('/'));
-  let page;
-  try {
-    page = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
-  } catch {
-    page = '<!doctype html><html><head><meta charset="utf-8"><title>' + escHtml(title)
-      + '</title></head><body><h1>' + escHtml(title) + '</h1></body></html>';
-  }
-  const shown = new Set();
-  page = page.replace(/\b(src|href)="([^"]*)"/g, (all, attr, value) => {
-    const rel = unescHtml(value);
-    const file = shotFile(dir, rel);
-    if (!file) return attr === 'href' ? 'href="#"' : all;
-    shown.add(path.relative(dir, file).split(path.sep).join('/'));
-    return attr + '="' + uri(file) + '"';
-  });
-  const others = shotImages(dir).filter((rel) => !shown.has(rel));
-  const extra = others.length ? '<section class="minion-other"><h2>Other screenshots</h2>' + others.map((rel) => {
-    const file = path.join(dir, rel);
-    return '<figure><figcaption>' + escHtml(rel) + '</figcaption><a href="' + uri(file) + '"><img src="'
-      + uri(file) + '" alt="' + escHtml(rel) + '" loading="lazy"></a></figure>';
-  }).join('') + '</section>' : '';
-  const head = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src file:; style-src \'unsafe-inline\';">'
-    + '<style>.minion-other figure { margin: 16px 0; } .minion-other img { width: auto; max-width: 100%; }</style>';
-  page = /<head\b[^>]*>/i.test(page) ? page.replace(/<head\b[^>]*>/i, (tag) => tag + head) : head + page;
-  return /<\/body>/i.test(page) ? page.replace(/<\/body>/i, () => extra + '</body>') : page + extra;
-}
-
 // Minion HQ editors go to the last editor group, which is in a floating window
 // when the groups outnumber the main window's layout: floating groups follow
 // the main groups, and the click makes the main window the active one. Without
@@ -535,35 +437,8 @@ function editorColumn() {
   return column;
 }
 
-// Windows Chrome shows a set in a new window of the profile `ci preview N open`
-// uses. Chrome started directly from WSL can add the tab to a background window,
-// so PowerShell's Start-Process asks Windows for a normal window instead.
-const POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
-const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const CHROME_LAUNCH = "$ErrorActionPreference = 'Stop'; $r = [Console]::In.ReadToEnd() | ConvertFrom-Json; "
-  + 'Start-Process -FilePath $r.chrome -ArgumentList $r.arguments -WorkingDirectory (Split-Path -Parent $r.chrome) -WindowStyle Normal';
-
-function startChrome(args) {
-  return new Promise((resolve, reject) => {
-    const child = cp.execFile(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', CHROME_LAUNCH],
-      { timeout: 15000 }, (err, stdout, stderr) => err ? reject(new Error(String(stderr).trim() || err.message)) : resolve());
-    child.stdin.end(JSON.stringify({ chrome: CHROME, arguments: args }));
-  });
-}
-
 // The production page of the Kylie Case that `ci case` linked to a PR.
 const CASE_URL = 'https://kylie.duett-boutiques.ch/case/';
-
-// Each `s` of the terminal sidebar re-reads the set into a scratch page and
-// opens it in Chrome.
-async function openShots(repo) {
-  const dir = shotsDir(repo.repoPath, repo.pr.serial);
-  if (!shotImages(dir).length) throw new Error('no screenshots in ' + dir);
-  const page = path.join(os.tmpdir(), 'minion-hq-shots', 'PR_' + repo.pr.serial + '.html');
-  fs.mkdirSync(path.dirname(page), { recursive: true });
-  fs.writeFileSync(page, shotsPage(dir, windowsFileUrl(await windowsPath(dir)), `pr-${repo.pr.serial} · Screenshots`));
-  await startChrome(['--profile-directory=KyliePreview', '--new-window', await windowsPath(page)]);
-}
 
 // Serials whose "PR N — …" squash commit is on master, each with that commit.
 // Worktrees share refs, so one log per master revision answers for every row in
@@ -641,8 +516,8 @@ async function collectPr(repoPath, masterSha, testing, readiness) {
     conflicts: (readiness && readiness.conflicts) || [], estimate: estimateSummary(repoPath, serial) } : null;
 }
 
-// What CI records for a PR in .ci beside the worktrees, and its screenshot set;
-// all of it stays after the PR lands and its worktree is deleted.
+// What CI records for a PR in .ci beside the worktrees; all of it stays after
+// the PR lands and its worktree is deleted.
 function prFacts(repoPath, serial) {
   const ciState = ciStateDir(repoPath);
   const caseValue = readCiState(ciState, 'pr-' + serial + '.case');
@@ -651,8 +526,7 @@ function prFacts(repoPath, serial) {
     caseNumber: CASE_NUMBER_RE.test(caseValue || '') ? +caseValue : null,
     origin: originFrom(readCiState(ciState, 'pr-' + serial + '.from'), serial),
     group: GROUP_RE.test(group || '') ? group : '',
-    postponed: fs.existsSync(path.join(ciState, 'pr-' + serial + '.postponed')), // `ci postpone`
-    shots: shotsSummary(repoPath, serial) };
+    postponed: fs.existsSync(path.join(ciState, 'pr-' + serial + '.postponed')) }; // `ci postpone`
 }
 
 // The row of a landed PR whose worktree `ci land` deleted: its CI facts, the
@@ -2188,10 +2062,9 @@ async function terminalRunning(pid, tmux = NO_TMUX) {
   return null;
 }
 
-function agentExecutable(command, preferred) {
+function agentExecutable(command) {
   const dirs = [...(process.env.PATH || '').split(path.delimiter), path.join(process.env.HOME || '', '.local', 'bin')];
-  const candidates = [preferred, ...dirs.filter(Boolean).map((dir) => path.join(dir, command))];
-  for (const file of candidates.filter(Boolean)) {
+  for (const file of dirs.filter(Boolean).map((dir) => path.join(dir, command))) {
     try {
       if (!fs.statSync(file).isFile()) continue;
       fs.accessSync(file, fs.constants.X_OK);
@@ -2767,97 +2640,6 @@ function claudeSessionWatch(record) {
     },
     dispose: stop,
   };
-}
-
-// Codex shares the PR title registry, but stores rollouts under CODEX_HOME.
-// Desktop sessions can use a different executable and home from the terminal.
-// The terminal sidebar resolves it only on its `x` key; read candidate
-// metadata, never whole conversations.
-async function codexSessionForPr(repoPath, serial) {
-  const state = ciStateDir(repoPath);
-  const titles = path.join(state, 'session-titles');
-  const folders = [repoPath, ...(vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath)];
-  const own = new RegExp('^pr-' + serial + '(?![0-9])', 'i');
-  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-  let ids;
-  try { ids = await fs.promises.readdir(titles); } catch { return null; }
-  const homes = new Map();
-  for (const id of ids) {
-    if (!uuid.test(id) || !own.test(readCiState(titles, id) || '')) continue;
-    let runtime;
-    try { runtime = JSON.parse(readCiState(path.join(state, 'codex-runtimes'), id)); } catch { /* older association */ }
-    const recorded = runtime && typeof runtime.CODEX_HOME === 'string' && path.isAbsolute(runtime.CODEX_HOME);
-    const home = recorded ? runtime.CODEX_HOME : process.env.CODEX_HOME || path.join(process.env.HOME || '', '.codex');
-    if (!homes.has(home)) homes.set(home, new Map());
-    homes.get(home).set(id, recorded ? runtime : null);
-  }
-  let newest = null;
-  async function scan(dir, depth, candidates, home) {
-    let entries;
-    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      const file = path.join(dir, entry.name);
-      if (entry.isDirectory() && depth < 3 && /^\d+$/.test(entry.name)) {
-        await scan(file, depth + 1, candidates, home);
-        continue;
-      }
-      const match = entry.name.match(/^rollout-.*-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.jsonl$/i);
-      if (!entry.isFile() || !match || !candidates.has(match[1])) continue;
-      let handle;
-      try {
-        handle = await fs.promises.open(file, 'r');
-        const buffer = Buffer.alloc(1024 * 1024);
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-        const end = buffer.subarray(0, bytesRead).indexOf(10);
-        if (end < 0) continue;
-        const first = JSON.parse(buffer.subarray(0, end).toString('utf8'));
-        const meta = first.payload;
-        if (first.type !== 'session_meta' || !meta || meta.id !== match[1]
-          || !['cli', 'vscode'].includes(meta.source) || !folders.includes(meta.cwd)) continue;
-        const { mtimeMs } = await handle.stat();
-        if (!newest || mtimeMs > newest.mtime) {
-          newest = { id: meta.id, cwd: meta.cwd, mtime: mtimeMs, file, home, runtime: candidates.get(meta.id) };
-        }
-      } catch { /* missing or malformed rollout */ }
-      finally { if (handle) await handle.close(); }
-    }
-  }
-  for (const [home, candidates] of homes) await scan(path.join(home, 'sessions'), 0, candidates, home);
-  return newest;
-}
-
-// A CLI can identify its session in its resume arguments or its open rollout.
-// App servers may hold many idle threads; they are not interactive terminals.
-function codexSessionPid(session) {
-  let pids;
-  try { pids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)); } catch { return null; }
-  for (const pid of pids) {
-    try {
-      const args = fs.readFileSync(`/proc/${pid}/cmdline`).toString().split('\0').filter(Boolean);
-      if (!args.length || path.basename(args[0]) !== 'codex'
-        || args.some((arg) => ['app-server', 'exec', 'exec-server', 'fork'].includes(arg))) continue;
-      if (args.includes('resume') && args.includes(session.id)) return +pid;
-      for (const fd of fs.readdirSync(`/proc/${pid}/fd`)) {
-        try { if (fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === session.file) return +pid; } catch { /* closed fd */ }
-      }
-    } catch { /* exited or inaccessible process */ }
-  }
-  return null;
-}
-
-// Attach every terminal to the same server used by the desktop app. Starting
-// the daemon is idempotent and does not restart an existing server.
-async function prepareCodexServer(executable, options) {
-  const env = { ...process.env, ...options.env };
-  for (const key of Object.keys(env)) if (env[key] === null) delete env[key];
-  await new Promise((resolve, reject) => {
-    cp.execFile(executable, ['app-server', 'daemon', 'start'], {
-      cwd: options.cwd, env, timeout: 15000, maxBuffer: 1024 * 1024,
-    }, (error, stdout, stderr) => {
-      if (error) return reject(new Error(String(stderr || error.message).trim()));
-      resolve();
-    });
-  });
 }
 
 function compareRepoPaths(a, b) {

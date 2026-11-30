@@ -460,59 +460,6 @@ commands that named `ci land` when `/land` opened a PowerShell window:
   `/tmp/kylie-pr/<verb>-<ms>.log` and its exit code to `<verb>-<ms>.rc`.
 - A refused dialog runs nothing and writes exit code 130 with one log line.
 
-## Codex per PR
-
-A VS Code PR row has no Codex control. The `x` key of the terminal sidebar
-(see [Terminal](#terminal)) opens the PR's interactive Codex CLI in a tmux
-window. Codex's live title shows its activity indicator: set
-`tui.terminal_title` for this CLI invocation to `activity` followed by
-`thread-title` for a resumed session, or `current-dir` for a new session.
-Do not change global settings, poll session state, or start background jobs.
-Focus the PR's Codex window when it runs; otherwise resume the newest matching
-session with `codex resume --remote unix:// --approve-for-me <id>` in its
-original folder.
-Without a session, start `codex --remote unix:// --approve-for-me` in the PR
-worktree. Prepare the same home's local server with the bounded, idempotent
-`codex app-server daemon start` before opening the window; report startup
-failure without opening a disconnected window. A later key may retry.
-Use automatic approval review with the workspace-write sandbox for both launches.
-Connect directly to the shared server so sessions open in the desktop app or
-another window remain the same conversation. Do not restart the shared server
-or change its feature settings to match the terminal.
-
-Match the PR title in `.ci/session-titles` to an unarchived Codex rollout whose
-metadata confirms the session id, an interactive CLI or IDE source, and the PR
-worktree or a workspace folder. Claude associations, non-interactive runs,
-subagents, and other projects do not count. Use `.ci/codex-runtimes` when present
-to preserve the session's executable, `CODEX_HOME`, and `CODEX_SQLITE_HOME`;
-otherwise use the current Codex home and CLI. If a recorded executable is no
-longer available, use `codex` on PATH or in `~/.local/bin` with the same stores.
-
-A CLI identified by its resume id or open rollout is focused in its tmux pane;
-a CLI outside tmux does not block opening a window connected to the shared server.
-Background app servers do not identify an interactive terminal. Do not
-terminate a running CLI, remove writer locks, or fork the conversation
-automatically. Session lookup runs only on the key and reads bounded rollout
-metadata. The CLI is the window's process; send no prompt and start no CI run.
-
-## Screenshots per PR
-
-A VS Code PR row has no screenshot control. The terminal sidebar names the
-image count of the selected PR's set and opens it on `s` (see
-[Terminal](#terminal)). A set exists when `kylie-shots/PR_N` beside the
-worktrees folder, or one of its direct subfolders, holds a PNG, WebP, JPEG or
-GIF image. Detect the set within the existing repository scan; add no polling.
-
-`s` opens the set in a new window of the `KyliePreview` Windows Chrome profile.
-PowerShell `Start-Process` requests a normal window, as `ci preview N open`
-does. Each key re-reads the set into a page in the temporary folder; the set
-folder stays unchanged. The page shows CI's
-`index.html` with its relative image links pointing into the set folder, then
-every image of the set the page does not show, in natural path order. Without
-`index.html` it shows all images. The page loads only images and runs no
-script; links outside the set go nowhere. Clicking an image opens that file
-full size in Chrome. A missing set or Chrome shows an error.
-
 ## Case per PR
 
 A PR row carries a purple briefcase control, also in a narrow view, when
@@ -530,40 +477,6 @@ and leave the main window's layout unchanged. Floating windows hold the last
 groups, so the last group is floating when the editor groups outnumber the main
 window's layout. Without a floating window, the click opens one. Clicks wait for
 each other, so a second click uses that window and does not open another.
-
-## Terminal
-
-`terminal/minion-hq` attaches to or switches to the tmux session `kylie`,
-creating it with a `shell` window in `/home/azrael/kylie`. The session holds at
-most one sidebar pane, marked with the pane option `@minion_hq`, which runs
-`terminal/hq.js`. On every `session-window-changed`, the sidebar moves to the
-full-height left edge of the shown window, 46 columns wide, without taking
-focus; a window left empty by the move closes. The session option `mouse` is
-always on, so a click selects a pane and reaches the sidebar, and the wheel
-scrolls. The launcher sets only session options and the window options of the
-session's windows; global tmux options stay unchanged.
-
-`terminal/hq.js` loads `extension/extension.js` unchanged with a stub `vscode`
-module, as the extension tests do, and reuses its collectors, refresh order,
-complexity export and session lookups. Rows are the worktrees of
-`/home/azrael/kylie` except the checkout itself, filtered by
-`scmDiffStats.excludePaths` from `~/.vscode-server/data/Machine/settings.json`,
-in [repository order](#repository-order) without group headers. The scan runs
-at start, every 15 seconds and on `r`; it reads readiness only through the
-[PR readiness](#pr-readiness) report. The selected row's detail shows the
-complete readiness reasons, the custom label, origin and conflicts.
-
-`c` and `x` follow [Claude per PR](#claude-per-pr) and
-[Codex per PR](#codex-per-pr) with tmux windows instead of VS Code terminals:
-the agent is the window's process, the window has the PR's folder name, and
-the pane options `@minion_pr` (worktree path) and `@minion_agent` (`claude` or
-`codex`) identify it. A session that runs in another tmux pane is focused
-there; a Claude session outside tmux shows a message with its pid. Every two
-seconds the sidebar reads the agent pane titles and sets the window option
-`@minion_glyph`: `✳` for a title that starts with `✳`, `◐` for one that starts
-with another symbol. The status bar and the PR row show it. Diffs open in a
-tmux popup with `git diff` from the merge base, including rename sources and
-untracked files, paged by `less -R`.
 
 ## Installation
 

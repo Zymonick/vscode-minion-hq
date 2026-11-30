@@ -16,7 +16,6 @@ For every repository / git worktree open in the workspace:
 - **Claude per PR** — every PR row has a `✻` Claude control that opens the PR's session as `claude` in a VS Code terminal whose live title shows `◐` while Claude works and `✳` while it is idle or waiting for you. It focuses that terminal when it is open, even after its title changes; otherwise it resumes the newest Claude session `scripts/rename-session` titled `pr-N` (`claude --resume <id>`, in the folder the session started in), or starts `claude` in the PR worktree, where your first prompt attaches the session to the PR. A session already running in another terminal is focused there rather than resumed twice. Codex threads are not opened. After VS Code restarts, every Claude session that ran in the window's terminals resumes in a new terminal, in the same order; a session you ended more than 30 seconds before the window closed, or started in the last seconds before you quit, does not come back. The `Minion HQ` output channel shows what was recorded and resumed. A terminal opened by an earlier release keeps its fixed `Claude pr-N` name until you exit Claude and reopen it from the PR's Claude control. Needs the `claude` CLI on PATH or in `~/.local/bin`.
 - **New Claude session** — Ctrl+Alt+N (Cmd+Alt+N on a Mac), or `Minion HQ: New Claude Session` in the command palette, starts `claude` in a new terminal in the window's first folder, without a PR. In a terminal the key works only when `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`. Change the key in Keyboard Shortcuts (Ctrl+K Ctrl+S).
 - **Opening a PR row** — a click that opens a PR row also shows its first Claude terminal, or, without one, does what the row's `✻` Claude control does. A click that collapses the row opens nothing.
-- **Codex and screenshots** — the panel has no Codex or screenshot control; the terminal sidebar opens them with `x` and `s`.
 - **Commits** — outgoing commits when an upstream exists, otherwise the most recent ones, each with `+x −y` vs its parent. Expanding a commit lazy-loads its files; clicking opens the parent ↔ commit diff for that file.
 - Visible files open independently of VS Code's Git repository discovery and panel refresh. Revision sides are read-only Git snapshots from the selected worktree; working files remain editable. Missing sides of added or deleted files are empty. Failed reads show an error instead of silently opening a different view.
 - **Excluded worktrees** — `scmDiffStats.excludePaths` drops rows for checkouts that are nobody's work (an agent tool's scratch clones, a CI verify worktree). Patterns match the worktree's absolute path and its folder name, `*` inside one path segment and `**` across them; a pattern without a wildcard also excludes everything under it.
@@ -38,14 +37,6 @@ Keep the VS Code window for the target profile open. The installation activates 
 
 Minion HQ updates the existing SCM Diff Stats installation. The extension ID `simon.scm-diff-stats` and `scmDiffStats.*` settings remain compatible with existing installations.
 
-## Terminal
-
-`terminal/minion-hq` opens the tmux session `kylie` with Minion HQ as a 46-column sidebar that moves to the left of every window you switch to. Install the command once with `ln -s "$PWD/terminal/minion-hq" "$HOME/.local/bin/minion-hq"`, then run `minion-hq` from any shell, inside tmux or not.
-
-The sidebar lists the PR and other worktrees of `/home/azrael/kylie` with the agent glyph, the CI status, conflicts and `↓N`. Below the list, the selected row shows its lines, `est`, `cx`, files, screenshots, group totals and the complete readiness reasons. Keys: `↑`/`↓` or `j`/`k` select, `↵` opens or closes the file list, `d` or `↵` on a file shows its diff from the merge base in a popup (`d` on a PR row shows the whole branch), `c` Claude, `x` Codex, `s` screenshots, `r` refresh, `q` quit. With tmux `mouse on`, a click selects a row and a second click opens it.
-
-`c` and `x` open the PR's agent in a tmux window named after the PR, with the same session rules as the panel's controls. The status bar and the PR row show `◐` while the agent works and `✳` while it waits. The sidebar reads `scmDiffStats.*` settings from `~/.vscode-server/data/Machine/settings.json` and runs the extension's own collectors, so its numbers match the panel.
-
 ## Deploy
 
 Keep the Kylie VS Code window open in its `minion-hq-minimal` profile. Run `/home/azrael/.local/bin/minion-hq-deploy` from any folder, optionally followed by a quoted commit message. It runs CI, commits all pending changes in its Minion HQ checkout, pushes that checkout's current branch to `origin`, and installs into the default profile and existing Minion HQ profiles in the target extension host.
@@ -58,7 +49,7 @@ Install the command once from the desired checkout with `mkdir -p "$HOME/.local/
 
 ## Develop
 
-Everything lives in `extension/extension.js` (plain JS, no build step, no dependencies); the terminal sidebar in `terminal/` reuses it.
+Everything lives in `extension/extension.js` (plain JS, no build step, no dependencies).
 
 Use Node.js 24, Python 3, and Bash. With nvm installed, run `nvm use` to select the project’s Node version. No npm dependencies are required.
 

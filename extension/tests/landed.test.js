@@ -10,7 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 // The Kylie checkout with the squash commit of PR 9, whose worktree `ci land`
-// deleted; .ci and kylie-shots keep its facts beside the worktrees folder.
+// deleted; .ci keeps its facts beside the worktrees folder.
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-landed-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -19,7 +19,6 @@ function fixture(t) {
   fs.mkdirSync(path.join(kylie, 'docs', 'PR_9'), { recursive: true });
   fs.mkdirSync(path.join(kylie, 'app'));
   fs.mkdirSync(ci, { recursive: true });
-  fs.mkdirSync(path.join(root, 'kylie-shots', 'PR_9'), { recursive: true });
   const git = (...args) => cp.execFileSync('git', args, { cwd: kylie, encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'master');
   git('config', 'user.email', 'test@example.invalid');
@@ -35,7 +34,6 @@ function fixture(t) {
   fs.writeFileSync(path.join(ci, 'pr-9.case'), '8358\n');
   fs.writeFileSync(path.join(ci, 'pr-9.group'), 'nachorder\n');
   fs.writeFileSync(path.join(ci, 'pr-9.from'), '5\n');
-  fs.writeFileSync(path.join(root, 'kylie-shots', 'PR_9', 'a.png'), '');
   const opened = [];
   const terminal = (name) => ({ name, creationOptions: {}, show() {} });
   const vscode = {
@@ -69,7 +67,7 @@ test('a landed PR without a worktree keeps its CI facts and squash commit while 
   const row = plain(f.provider.landed.get(f.gone));
   assert.equal(row.name, 'pr-9');
   assert.deepEqual(row.pr, { serial: 9, label: '#8358 - landed row kept', caseNumber: 8358, origin: 5,
-    group: 'nachorder', postponed: false, shots: { images: 1, taken: null }, status: 'landed', conflicts: [],
+    group: 'nachorder', postponed: false, status: 'landed', conflicts: [],
     estimate: { cx: 2, prompt: '1', reason: 'one view' } });
   assert.equal(row.landed.kylie, f.kylie);
   assert.equal(row.landed.hash, f.git('rev-parse', 'HEAD'));

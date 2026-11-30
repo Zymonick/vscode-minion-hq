@@ -39,7 +39,10 @@ A `pr-N` worktree row starts collapsed until the user opens it; other rows start
 open. Opening a worktree row also opens its Vs master section, whatever state that
 section was left in. When the active terminal changes to a terminal of a PR
 row (see Terminals in rows), or the PR row of the active terminal appears, that
-row, its Vs master section and its header open once. At the next change of
+row, its Vs master section and its header open once. A click that opens a PR
+row also shows its first Claude terminal, or, without one, does what its
+[Claude control](#claude-per-pr) does; a landed row without a Claude terminal
+opens nothing, and a click that collapses a row opens nothing. At the next change of
 the active terminal the row collapses again, and so does its header when this
 opening opened it. A row that the user collapses while its terminal is active
 stays collapsed until the active terminal changes; other rows keep their state. Collapse All and Expand All set every worktree, section,
@@ -64,12 +67,12 @@ After `ci land` deletes the worktree of a PR, the PR keeps its row under the
 `landed` header while a terminal of the window belongs to it (see Terminals in
 rows). The row disappears when its last terminal closes. It shows what CI and
 the Kylie checkout keep: the label, origin and Case control from `.ci`, the
-screenshot control, the `[landed]` marker and the agent's estimate from
+`[landed]` marker and the agent's estimate from
 `docs/PR_N/cx_estimate.json` of the Kylie checkout. In place of Vs master, an
 open `Landed (N)` section lists the files of the squash commit, with its short
 hash and age. The collapsed row and the section show the estimate and the
 commit's line totals, without a measured `cx`. A click on a file opens the
-commit diff from the Kylie checkout. The row has no Claude or Codex control.
+commit diff from the Kylie checkout. The row has no Claude control.
 The repository scan reads these rows with Git in the Kylie checkout, only for
 the PRs that a terminal names; it adds no polling.
 
@@ -79,14 +82,13 @@ A row that does not fit truncates its parts with an ellipsis in this order:
 the origin and custom labels and a file's folder, the conflicts and agent
 markers, the task status marker or a file name, then the branch or CI label of
 a worktree row. Section and worktree names, up to half the row, `↓N`, the
-Claude, Codex, screenshot and Case controls, and the number columns keep their
-full width.
+Claude and Case controls, and the number columns keep their full width.
 
 Below 560 px each indent level is one character wide, and the gaps between
 the parts of a row are narrower. PR rows show their number without `pr-`, also
 in the origin marker, `ready to land` as `land`, and `conflicts 471` as
 `c471`. The conflicts marker then gives way after the task status marker.
-PR rows hide the Codex and screenshot controls. The number columns drop the `est` and `cx` words, become
+The number columns drop the `est` and `cx` words, become
 narrower and stay aligned across rows; an estimate without a measured `cx`
 keeps an empty `cx` column.
 
@@ -230,7 +232,7 @@ migration. Git runs only on the click; the marker tooltip names the click.
 Minion HQ displays CI state without controls to create PRs, start previews,
 run tests, land, commit, push, or launch repair agents. Run those actions in
 the terminal. Legacy action messages and command settings do not enable them.
-Keep file and diff navigation, refresh, expansion, and Claude, Codex, screenshot and Case per PR controls.
+Keep file and diff navigation, refresh, expansion, and Claude and Case per PR controls.
 Use the existing refresh lifecycle; do not add polling or background jobs for
 readiness.
 
@@ -293,7 +295,7 @@ Claude sessions at their tab places:
   and closes after it, and closes at once when the session has ended. When a
   client shows the session, as in a split of its terminal, the shell stays
   open in the session's folder.
-- VS Code does not restore the terminals of user-run commands and of Codex
+- VS Code does not restore the terminals of user-run commands
   (`isTransient`), so a command never runs twice.
 
 - Minion HQ starts Claude through that function: `/bin/bash -ic` with the
@@ -368,7 +370,7 @@ The Minion HQ rows show every terminal of the window, also plain shells, so the
 terminal panel can hide its own tab list. They skip a terminal that an
 extension created with `hideFromUser`, such as the `install` terminal in which
 Remote-SSH holds the window's SSH connection on the laptop. A terminal belongs to a PR row when
-that row's Claude or Codex control opened it, when its label starts with the
+that row's Claude control opened it, when its label starts with the
 PR number, such as `✳ pr-7 …` or `Claude pr-7`, or when its folder is in the
 PR worktree, also after `ci land` deleted it. A PR row shows a mark for each of its terminals before the Claude
 control: the first symbol of the label, such as `✳` or `◐`, or `›_`; the
@@ -460,26 +462,19 @@ commands that named `ci land` when `/land` opened a PowerShell window:
 
 ## Codex per PR
 
-Every PR row with a worktree also carries one small Codex terminal icon with a Codex tooltip,
-except in a [narrow view](#narrow-view),
-opening the interactive CLI in a VS Code terminal. Leave its name unset so
-Codex's live title shows its activity indicator, including work and requests
-for input. Set `tui.terminal_title` for this CLI invocation to `activity` followed
-by `thread-title` for a resumed session, or `current-dir` for a new session.
-The saved PR session title identifies resumed work even when its original
-folder lies outside the PR worktree; a new session uses the PR folder name.
+A VS Code PR row has no Codex control. The `x` key of the terminal sidebar
+(see [Terminal](#terminal)) opens the PR's interactive Codex CLI in a tmux
+window. Codex's live title shows its activity indicator: set
+`tui.terminal_title` for this CLI invocation to `activity` followed by
+`thread-title` for a resumed session, or `current-dir` for a new session.
 Do not change global settings, poll session state, or start background jobs.
-Existing terminals retain fixed names until their name is cleared or they are
-reopened from the PR control.
-Associate each terminal with its PR path in `MINION_HQ_CODEX_PR` so title
-updates and manual renames do not open duplicate terminals. Continue to
-recognize existing `Codex pr-N` terminals. Focus that terminal when it is running;
-otherwise resume the newest matching session with
-`codex resume --remote unix:// --approve-for-me <id>` in its original folder.
+Focus the PR's Codex window when it runs; otherwise resume the newest matching
+session with `codex resume --remote unix:// --approve-for-me <id>` in its
+original folder.
 Without a session, start `codex --remote unix:// --approve-for-me` in the PR
 worktree. Prepare the same home's local server with the bounded, idempotent
-`codex app-server daemon start` before opening the terminal; report startup
-failure without opening a disconnected terminal. A later click may retry.
+`codex app-server daemon start` before opening the window; report startup
+failure without opening a disconnected window. A later key may retry.
 Use automatic approval review with the workspace-write sandbox for both launches.
 Connect directly to the shared server so sessions open in the desktop app or
 another window remain the same conversation. Do not restart the shared server
@@ -493,27 +488,25 @@ to preserve the session's executable, `CODEX_HOME`, and `CODEX_SQLITE_HOME`;
 otherwise use the current Codex home and CLI. If a recorded executable is no
 longer available, use `codex` on PATH or in `~/.local/bin` with the same stores.
 
-A CLI identified by its resume id or open rollout is focused in this window's
-terminal. A CLI outside this window does not block opening a terminal connected
-to the shared server. Background app servers do not identify an interactive
-terminal. Legacy standalone terminals retain their writer until closed; do not
-terminate them, remove writer locks, or fork the conversation automatically.
-Concurrent clicks open only one terminal. Session lookup runs only on click and
-reads bounded rollout metadata. The CLI is the terminal's process; send no prompt, start no CI run,
-and never toggle the PR row when the control is clicked.
+A CLI identified by its resume id or open rollout is focused in its tmux pane;
+a CLI outside tmux does not block opening a window connected to the shared server.
+Background app servers do not identify an interactive terminal. Do not
+terminate a running CLI, remove writer locks, or fork the conversation
+automatically. Session lookup runs only on the key and reads bounded rollout
+metadata. The CLI is the window's process; send no prompt and start no CI run.
 
 ## Screenshots per PR
 
-Outside a [narrow view](#narrow-view), a PR row carries a picture control
-when `kylie-shots/PR_N` beside the worktrees folder, or one of its direct
-subfolders, holds a PNG, WebP, JPEG or GIF image.
-Its tooltip gives the image count and the `taken` time of `shots.json`, when
-present. Detect the set within the existing repository scan; add no polling.
+A VS Code PR row has no screenshot control. The terminal sidebar names the
+image count of the selected PR's set and opens it on `s` (see
+[Terminal](#terminal)). A set exists when `kylie-shots/PR_N` beside the
+worktrees folder, or one of its direct subfolders, holds a PNG, WebP, JPEG or
+GIF image. Detect the set within the existing repository scan; add no polling.
 
-Clicking the control opens the set in a new window of the `KyliePreview`
-Windows Chrome profile and never toggles the row. PowerShell `Start-Process`
-requests a normal window, as `ci preview N open` does. Each click re-reads the set into a page in the extension
-host's temporary folder; the set folder stays unchanged. The page shows CI's
+`s` opens the set in a new window of the `KyliePreview` Windows Chrome profile.
+PowerShell `Start-Process` requests a normal window, as `ci preview N open`
+does. Each key re-reads the set into a page in the temporary folder; the set
+folder stays unchanged. The page shows CI's
 `index.html` with its relative image links pointing into the set folder, then
 every image of the set the page does not show, in natural path order. Without
 `index.html` it shows all images. The page loads only images and runs no

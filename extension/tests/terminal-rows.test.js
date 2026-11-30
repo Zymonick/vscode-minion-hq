@@ -46,7 +46,7 @@ test('a terminal belongs to the PR row whose control opened it, whose number its
     f.terminal('Claude pr-7'),
     f.terminal('✳ pr-9 a PR without a row'),
     f.terminal('notes about pr-7'),
-    f.terminal('node', { MINION_HQ_CODEX_PR: '/w/pr-7' }),
+    f.terminal('✳ pr-70 renamed', { MINION_HQ_CLAUDE_PR: '/w/pr-7' }),
     f.terminal('tmux'),
     { name: 'install', creationOptions: { hideFromUser: true }, show() {} });
   f.tmuxTerminals.set(w.terminals[8], 'claude-kylie-3');
@@ -59,7 +59,7 @@ test('a terminal belongs to the PR row whose control opened it, whose number its
     ['Claude pr-7', '/w/pr-7', false, true],
     ['✳ pr-9 a PR without a row', null, false, true],
     ['notes about pr-7', null, false, false],
-    ['node', '/w/pr-7', false, false],
+    ['✳ pr-70 renamed', '/w/pr-7', false, true],
     ['tmux', null, false, true],
   ]);
   const keys = f.provider.terminals().map((t) => t.key);
@@ -126,7 +126,7 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
   assert.ok(html.indexOf('bash local') < html.indexOf('>kylie<'), 'terminals without a PR row come first');
   assert.match(html, /data-act="x\|4"><span class="twist"><\/span><span class="name">✳ pr-9 gone/);
   assert.match(html, /<div class="row hdr term-on" [^>]*data-act="t\|r\|\/w\/pr-7\|1">/);
-  assert.match(html, /<span class="term term-on" data-term="2" title="✳ pr-7 idle">✳<\/span><span class="term" data-term="3" title="codex &lt;b&gt;">›_<\/span><span class="codex"/);
+  assert.match(html, /<span class="term term-on" data-term="2" title="✳ pr-7 idle">✳<\/span><span class="term" data-term="3" title="codex &lt;b&gt;">›_<\/span>/);
   assert.match(html, /data-term="5" title="bash">›_<\/span><span class="claude" data-claude="\/w\/pr-8"/, 'a shell without Claude keeps the control');
   assert.equal([...html.matchAll(/class="claude"/g)].length, 1, 'the row with a Claude terminal has no Claude control');
   assert.deepEqual(plain(posted.filter((m) => m.type === 'terminalOrder')), [{ type: 'terminalOrder', keys: ['1', '4', '2', '3', '5'] }],

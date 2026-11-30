@@ -117,6 +117,27 @@ test('a new PR row starts collapsed and other rows start open', () => {
   assert.match(v.root.innerHTML, /data-act="t\|s\|\/pr-9\|vsmaster\|0"/);
 });
 
+test('opening a PR row shows its first Claude terminal or else opens its Claude session; collapsing it opens nothing', () => {
+  const v = view();
+  v.send({ type: 'data', repos: [{ ...repo('/kylie'), name: 'kylie' }, { ...repo('/pr-7'), name: 'pr-7', pr: { serial: 7 } },
+    { ...repo('/pr-8'), name: 'pr-8', pr: { serial: 8 } }], terminals: [
+    { key: '1', name: 'bash', repoPath: '/pr-7', active: false, claude: false },
+    { key: '2', name: '✳ pr-7 first', repoPath: '/pr-7', active: false, claude: true },
+    { key: '3', name: '✳ pr-7 second', repoPath: '/pr-7', active: false, claude: true },
+    { key: '4', name: 'bash', repoPath: '/pr-8', active: false, claude: false },
+  ] });
+  const click = (act) => v.events.click({ target: { closest: (s) => s === '.row' ? { dataset: { act } } : null } });
+  const sessions = () => JSON.parse(JSON.stringify(v.messages.filter((m) => m.type === 'terminal' || m.type === 'claude')));
+  click('t|r|/pr-7|1');
+  click('t|r|/pr-8|1');
+  assert.deepEqual(sessions(), [{ type: 'terminal', key: '2' }, { type: 'claude', repoPath: '/pr-8' }]);
+  click('t|r|/pr-7|1');
+  click('t|r|/kylie|0');
+  click('t|r|/kylie|0');
+  assert.equal(v.saved().collapsed['r|/pr-7'], true);
+  assert.equal(sessions().length, 2, 'collapsing a row and opening a row without a PR open no session');
+});
+
 test('opening a worktree also opens its Vs master section', () => {
   const v = view();
   v.send({ type: 'data', repos: [repo('/a')] });
@@ -206,7 +227,7 @@ test('a narrow row truncates markers before the worktree label and keeps names, 
     }
     return Number(value);
   };
-  for (const cls of ['.hdr .name', '.behind-n', '.claude', '.codex', '.shots', '.case', '.cx', '.st', '.add', '.del']) {
+  for (const cls of ['.hdr .name', '.behind-n', '.claude', '.case', '.cx', '.st', '.add', '.del']) {
     assert.equal(shrink(cls), 0, cls);
   }
   for (const label of ['.dim', '.pr-origin', '.pr-custom-label']) {
@@ -222,7 +243,7 @@ test('a narrow row truncates markers before the worktree label and keeps names, 
   assert.doesNotMatch(css.slice(0, css.indexOf('@media')), /\.pfx/);
   const narrow = css.slice(css.indexOf('@media (max-width: 560px)'));
   assert.match(narrow, /^@media \(max-width: 560px\) \{\s*\.row \{ padding-left: calc\(4px \+ var\(--depth\) \* 1ch\); \}/);
-  assert.match(narrow, /\.pfx, \.cxl, \.codex, \.shots, \.long \{ display: none; \}/);
+  assert.match(narrow, /\.pfx, \.cxl, \.long \{ display: none; \}/);
   assert.match(narrow, /\n    \.short \{ display: inline; \}/);
   assert.ok(shrink('.prst', css) >= 1e3 * shrink('.pr-conflicts', css));
   assert.ok(shrink('.pr-conflicts', css) >= 1e3 * shrink('.hdr .dim', css));

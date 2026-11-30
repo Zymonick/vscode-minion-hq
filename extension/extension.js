@@ -554,7 +554,8 @@ function startChrome(args) {
 // The production page of the Kylie Case that `ci case` linked to a PR.
 const CASE_URL = 'https://kylie.duett-boutiques.ch/case/';
 
-// Each click re-reads the set into a scratch page and opens it in Chrome.
+// Each `s` of the terminal sidebar re-reads the set into a scratch page and
+// opens it in Chrome.
 async function openShots(repo) {
   const dir = shotsDir(repo.repoPath, repo.pr.serial);
   if (!shotImages(dir).length) throw new Error('no screenshots in ' + dir);
@@ -1428,10 +1429,8 @@ function getHtml(nonce) {
            animation: agentpulse 2s ease-in-out infinite; }
   @keyframes agentpulse { 50% { opacity: .4; } }
   .claude { color: var(--vscode-charts-orange, #d18616); margin-left: 8px; flex: none; opacity: .75; }
-  .codex { color: var(--vscode-charts-blue, #75beff); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
-  .shots { color: var(--vscode-charts-green, #89d185); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
-  .claude:hover, .codex:hover, .shots:hover, .case:hover { opacity: 1; }
+  .claude:hover, .case:hover { opacity: 1; }
   .term { margin-left: 8px; flex: none; padding: 0 3px; border-radius: 3px; opacity: .8; }
   .term:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
   .term.term-on { opacity: 1; outline: 1px solid var(--vscode-focusBorder); }
@@ -1452,9 +1451,9 @@ function getHtml(nonce) {
     .cx { width: 3em; margin-right: 2px; }
     .st { width: 1em; }
     .add, .del { width: 3em; }
-    /* Short forms give the label room: no pr- prefix, est or cx word, Codex or
-       screenshot control, short status and conflicts words, and narrow gaps. */
-    .pfx, .cxl, .codex, .shots, .long { display: none; }
+    /* Short forms give the label room: no pr- prefix, est or cx word, short
+       status and conflicts words, and narrow gaps. */
+    .pfx, .cxl, .long { display: none; }
     .short { display: inline; }
     .pr-conflicts { flex-shrink: 1e3; }
     .dim, .prst, .pr-origin, .pr-custom-label, .pr-conflicts, .behind-n { margin-left: 3px; }
@@ -1787,23 +1786,10 @@ function render() {
     const own = terminals.filter((t) => t.repoPath === r.repoPath);
     const termHtml = own.map((t) => '<span class="term' + (t.active ? ' term-on' : '') + '" data-term="' + esc(t.key)
       + '" title="' + esc(t.name) + '">' + esc(terminalMark(t.name)) + '</span>').join('');
-    // Each PR opens its Claude or Codex prompt in a VS Code terminal; while a
-    // Claude terminal of the PR is open, its mark replaces the Claude control.
+    // Each PR opens its Claude session in a VS Code terminal; while a Claude
+    // terminal of the PR is open, its mark replaces the Claude control.
     const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude) ? '<span class="claude" data-claude="' + esc(r.repoPath) + '" title="'
       + esc('Claude: open the terminal for ' + r.name + ', continuing its session or starting one') + '">✻</span>' : '';
-    const codexHtml = r.pr && !r.landed ? '<span class="codex" data-codex="' + esc(r.repoPath) + '" title="'
-      + esc('Codex: open the terminal for ' + r.name + ', resuming its session or starting one')
-      + '"><svg width="14" height="14" viewBox="0 0 16 16" role="img" aria-label="Codex">'
-      + '<path d="m3 4 4 4-4 4m6 0h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' : '';
-    // A PR with a screenshot set opens it in Chrome.
-    const shots = r.pr && r.pr.shots;
-    const shotsHtml = shots ? '<span class="shots" data-shots="' + esc(r.repoPath) + '" title="'
-      + esc('Screenshots of ' + r.name + ': ' + shots.images + (shots.images === 1 ? ' image' : ' images')
-        + (shots.taken ? ', taken ' + shots.taken : ''))
-      + '"><svg width="14" height="14" viewBox="0 0 16 16" role="img" aria-label="Screenshots">'
-      + '<rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>'
-      + '<path d="m3.5 11.5 3-3.5 2.5 2.5 1.5-1.5 2 2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'
-      + '<circle cx="10.5" cy="6" r="1" fill="currentColor"/></svg></span>' : '';
     // A PR that ci case linked to a Kylie Case opens the Case in the browser.
     const caseNumber = r.pr && r.pr.caseNumber;
     const caseHtml = caseNumber ? '<span class="case" data-case="' + esc(r.repoPath) + '" title="'
@@ -1829,7 +1815,7 @@ function render() {
     }
     const prName = r.pr && /^pr-\\d+$/.test(r.name) ? PR_PREFIX + esc(r.name.slice(3)) : esc(r.name);
     h += row(d, { hdr: true, twist: rc, name: prName, tag: behindHtml + prTag(r.pr, r.ci, r.repoPath), dim: repoDim,
-      btns: termHtml + claudeHtml + codexHtml + shotsHtml + caseHtml + agentHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
+      btns: termHtml + claudeHtml + caseHtml + agentHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
       cls: own.some((t) => t.active) ? 'term-on' : '' });
     if (rc) continue;
 
@@ -1901,6 +1887,15 @@ function render() {
   show(root, h);
 }
 
+// The first Claude terminal of a PR, or else what the PR's Claude control opens.
+function openSession(repoPath) {
+  const r = repos.find((o) => o.repoPath === repoPath);
+  if (!r || !r.pr) return;
+  const own = terminals.find((t) => t.repoPath === repoPath && t.claude);
+  if (own) vscode.postMessage({ type: 'terminal', key: own.key });
+  else if (!r.landed) vscode.postMessage({ type: 'claude', repoPath });
+}
+
 // The leading mark of a terminal name, such as Claude's ✳ or ◐, or a prompt.
 function terminalMark(name) {
   const m = /^\\s*([^\\p{L}\\p{N}\\s])/u.exec(name || '');
@@ -1911,16 +1906,6 @@ document.addEventListener('click', (ev) => {
   const claude = ev.target.closest('.claude');
   if (claude) {
     vscode.postMessage({ type: 'claude', repoPath: claude.dataset.claude });
-    return;
-  }
-  const codex = ev.target.closest('.codex');
-  if (codex) {
-    vscode.postMessage({ type: 'codex', repoPath: codex.dataset.codex });
-    return;
-  }
-  const shots = ev.target.closest('.shots');
-  if (shots) {
-    vscode.postMessage({ type: 'shots', repoPath: shots.dataset.shots });
     return;
   }
   const kase = ev.target.closest('.case');
@@ -1954,9 +1939,11 @@ document.addEventListener('click', (ev) => {
         loadCommitFiles(repoPath, hash);
       }
     }
-    // Opening a worktree always shows its branch diff, even if Vs master was closed before.
+    // Opening a worktree always shows its branch diff, even if Vs master was
+    // closed before, and opening a PR also shows its first Claude session.
     if (id.startsWith('r|') && isCollapsed(id, dflt)) {
       state.collapsed['s|' + id.slice(2) + '|vsmaster'] = false;
+      openSession(id.slice(2));
     }
     toggle(id, dflt);
   } else if (type === 'x') {
@@ -2784,7 +2771,8 @@ function claudeSessionWatch(record) {
 
 // Codex shares the PR title registry, but stores rollouts under CODEX_HOME.
 // Desktop sessions can use a different executable and home from the terminal.
-// Resolve only on click; read candidate metadata, never whole conversations.
+// The terminal sidebar resolves it only on its `x` key; read candidate
+// metadata, never whole conversations.
 async function codexSessionForPr(repoPath, serial) {
   const state = ciStateDir(repoPath);
   const titles = path.join(state, 'session-titles');
@@ -2870,48 +2858,6 @@ async function prepareCodexServer(executable, options) {
       resolve();
     });
   });
-}
-
-const codexOpening = new Map();
-async function openCodex(repo) {
-  if (codexOpening.has(repo.repoPath)) return codexOpening.get(repo.repoPath);
-  const opening = (async () => {
-    const name = 'Codex ' + repo.name;
-    const own = vscode.window.terminals.find((t) => {
-      if (t.exitStatus) return false;
-      const owner = t.creationOptions?.env?.MINION_HQ_CODEX_PR;
-      return owner ? owner === repo.repoPath : t.name === name || t.creationOptions?.name === name;
-    });
-    if (own) return own.show();
-    const session = await codexSessionForPr(repo.repoPath, repo.pr.serial);
-    const pid = session && codexSessionPid(session);
-    if (pid) {
-      const running = await terminalRunning(pid);
-      if (running) return running.show();
-    }
-    const runtime = session && session.runtime;
-    const preferred = runtime && typeof runtime.executable === 'string' && path.isAbsolute(runtime.executable) ? runtime.executable : null;
-    const executable = agentExecutable('codex', preferred);
-    if (!executable) throw new Error('the codex CLI is not on PATH or in ~/.local/bin');
-    // A fixed name suppresses Codex's live activity title. Resumed sessions
-    // carry the PR in their thread title; new sessions start in its folder.
-    const title = session ? 'thread-title' : 'current-dir';
-    const args = ['--remote', 'unix://', '--approve-for-me',
-      '-c', `tui.terminal_title=["activity","${title}"]`];
-    // isTransient: VS Code does not restore Codex terminals, which need the app server.
-    const options = { cwd: session ? session.cwd : repo.repoPath, isTransient: true,
-      env: { MINION_HQ_CODEX_PR: repo.repoPath },
-      shellPath: executable, shellArgs: session ? ['resume', ...args, session.id] : args };
-    if (session) {
-      const sqliteHome = runtime ? runtime.CODEX_SQLITE_HOME : process.env.CODEX_SQLITE_HOME;
-      Object.assign(options.env, { CODEX_HOME: session.home,
-        CODEX_SQLITE_HOME: typeof sqliteHome === 'string' && path.isAbsolute(sqliteHome) ? sqliteHome : null });
-    }
-    await prepareCodexServer(executable, options);
-    vscode.window.createTerminal(options).show();
-  })();
-  codexOpening.set(repo.repoPath, opening);
-  try { return await opening; } finally { codexOpening.delete(repo.repoPath); }
 }
 
 function compareRepoPaths(a, b) {
@@ -3167,24 +3113,6 @@ class StatsViewProvider {
       } catch (error) {
         log('claude: ' + repo.name + ': ' + error.message);
         vscode.window.showErrorMessage(`Could not open Claude for ${repo.name}: ${error.message}`);
-      }
-    } else if (m.type === 'codex') {
-      const repo = this.row(m.repoPath);
-      if (!repo || !repo.pr || repo.landed) return;
-      try {
-        await openCodex(repo);
-      } catch (error) {
-        log('codex: ' + repo.name + ': ' + error.message);
-        vscode.window.showErrorMessage(`Could not open Codex for ${repo.name}: ${error.message}`);
-      }
-    } else if (m.type === 'shots') {
-      const repo = this.row(m.repoPath);
-      if (!repo || !repo.pr) return;
-      try {
-        await openShots(repo);
-      } catch (error) {
-        log('shots: ' + repo.name + ': ' + error.message);
-        vscode.window.showErrorMessage(`Could not open the screenshots of ${repo.name}: ${error.message}`);
       }
     } else if (m.type === 'case') {
       const repo = this.row(m.repoPath);
@@ -3470,12 +3398,12 @@ function runsClaude(terminal, look) {
   return !!env.MINION_HQ_CLAUDE_PR || tmuxTerminals.has(terminal) || CLAUDE_TITLE.test(look.label || '');
 }
 
-// The PR row of a terminal: the PR whose Claude or Codex control opened it,
+// The PR row of a terminal: the PR whose Claude control opened it,
 // whose number its label starts with, as scripts/rename-session titles a PR's
 // session, or in whose worktree it runs.
 function terminalPr(terminal, look, prs) {
   const env = (terminal.creationOptions && terminal.creationOptions.env) || {};
-  const opened = env.MINION_HQ_CLAUDE_PR || env.MINION_HQ_CODEX_PR;
+  const opened = env.MINION_HQ_CLAUDE_PR;
   if (opened && prs.some((r) => r.repoPath === opened)) return opened;
   const m = /^[^\p{L}\p{N}]*(?:(?:claude|codex)\s+)?pr[- ]?(\d+)\b/iu.exec(look.label || '');
   const named = m && prs.find((r) => r.pr.serial === +m[1]);

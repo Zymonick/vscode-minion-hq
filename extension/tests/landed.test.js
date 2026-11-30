@@ -126,11 +126,13 @@ test('landed PRs follow last under an open landed header; a row without a worktr
   assert.ok(root.innerHTML.indexOf('/w/pr-4') < root.innerHTML.indexOf('/w/pr-9'), 'rows keep their order under the header');
   const pr9 = root.innerHTML.slice(root.innerHTML.indexOf('data-act="t|r|/w/pr-9|1"') - 200);
   assert.match(pr9, /<span class="dim">landed row kept<\/span><span class="term" data-term="1"[^>]*>✳<\/span><span class="term" data-term="2"[^>]*>›_<\/span><span class="case" data-case="\/w\/pr-9"/,
-    'no Claude or Codex control, as the worktree is gone');
+    'no Claude control, as the worktree is gone');
   assert.match(pr9, /<span class="cxl">est<\/span>\+2<\/span><span class="cx"><\/span><span class="st"><\/span><span class="add">\+3<\/span>/);
   assert.equal([...root.innerHTML.matchAll(/data-claude="\/w\/pr-4"/g)].length, 1, 'a landed worktree keeps its controls');
 
   click({ target: { closest: (s) => s === '.row' ? { dataset: { act: 't|r|/w/pr-9|1' } } : null } });
+  assert.deepEqual(plain(posted.filter((m) => m.type === 'terminal' || m.type === 'claude')), [{ type: 'terminal', key: '1' }],
+    'opening the row shows its Claude terminal');
   assert.match(root.innerHTML, /data-act="t\|s\|\/w\/pr-9\|landed\|0"><span class="twist">▾<\/span><span class="name">Landed \(1\)<\/span><span class="dim">abc1 · 5 minutes ago<\/span>/);
   assert.match(root.innerHTML, /data-act="k\|\/w\/pr-9\|abc123\|app\/views.py"/);
   click({ target: { closest: (s) => s === '.row' ? { dataset: { act: 'k|/w/pr-9|abc123|app/views.py' } } : null } });

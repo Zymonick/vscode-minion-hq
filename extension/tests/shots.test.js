@@ -52,19 +52,18 @@ function fixture(t) {
         return null;
       },
       createOutputChannel: () => ({ appendLine() {} }),
-      showErrorMessage: async (message) => { errors.push(message); },
     },
     workspace: { workspaceFolders: [], getConfiguration: () => ({ get: () => '' }) },
   };
-  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, getHtml, shotsSummary, windowsFileUrl });', {
+  const api = vm.runInNewContext(source + '\n({ shotsSummary, windowsFileUrl, openShots });', {
     module: { exports: {} }, Buffer, setTimeout, clearTimeout, process,
     require: (name) => ({ vscode, child_process: childProcess, os: { ...os, tmpdir: () => root } })[name] || require(name),
   });
-  const provider = new api.StatsViewProvider();
-  provider.data.set(repo, { repoPath: repo, name: 'pr-7', pr: { serial: 7, status: 'wip' } });
-  return { ...api, provider, repo, dir, panels, launched, errors, state,
+  // The terminal sidebar's `s` key opens the set of its selected PR row.
+  const row = { repoPath: repo, name: 'pr-7', pr: { serial: 7, status: 'wip' } };
+  return { ...api, repo, dir, panels, launched, errors, state,
     page: path.join(root, 'minion-hq-shots', 'PR_7.html'),
-    click: () => provider.onMessage({ type: 'shots', repoPath: repo }) };
+    click: () => api.openShots(row).catch((error) => { errors.push(error.message); }) };
 }
 
 test('a PR row names its screenshot count and time; a PR without images has none', (t) => {
@@ -73,32 +72,6 @@ test('a PR row names its screenshot count and time; a PR without images has none
   assert.equal(f.shotsSummary(f.repo, 8), null);
   fs.rmSync(path.join(f.dir, 'shots.json'));
   assert.deepEqual(JSON.parse(JSON.stringify(f.shotsSummary(f.repo, 7))), { images: 4, taken: null });
-});
-
-test('only PR rows with screenshots carry the control, and clicking it asks the host without toggling the row', (t) => {
-  const f = fixture(t);
-  const root = { innerHTML: '' }, posted = [];
-  let receive, click, saved = 0;
-  const script = f.getHtml('N').match(/<script nonce="N">([^]*)<\/script>/)[1];
-  vm.runInNewContext(script, {
-    acquireVsCodeApi: () => ({ getState: () => ({}), setState: () => { saved++; }, postMessage: (m) => posted.push(m) }),
-    document: { getElementById: () => root, addEventListener: (type, handler) => { if (type === 'click') click = handler; } },
-    window: { addEventListener: (type, handler) => { if (type === 'message') receive = handler; } },
-  });
-  const row = (repoPath, pr) => ({ repoPath, name: path.basename(repoPath), branch: path.basename(repoPath),
-    totals: { add: 0, del: 0 }, staged: [], unstaged: [], untracked: [], commits: [], pr });
-  receive({ data: { type: 'data', repos: [
-    row('/w/kylie', null),
-    row(f.repo, { serial: 7, status: 'wip', shots: { images: 4, taken: '2026-10-15T13:17:04+02:00' } }),
-    row('/w/pr-8', { serial: 8, status: 'wip', shots: null }),
-  ] } });
-  const controls = [...root.innerHTML.matchAll(/<span class="shots" data-shots="([^"]*)" title="([^"]*)">/g)];
-  assert.deepEqual(controls.map((m) => [m[1], m[2]]), [[f.repo, 'Screenshots of pr-7: 4 images, taken 2026-10-15T13:17:04+02:00']]);
-
-  posted.length = 0;
-  click({ target: { closest: (selector) => selector === '.shots' ? { dataset: { shots: f.repo } } : null } });
-  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ type: 'shots', repoPath: f.repo }]);
-  assert.equal(saved, 0, 'the screenshot control must not collapse or expand its row');
 });
 
 test('Windows paths become file URLs with each name encoded', (t) => {
@@ -150,7 +123,7 @@ test('a set without index.html still shows its images; a missing set or Chrome r
   fs.rmSync(f.dir, { recursive: true });
   await f.click();
   assert.deepEqual(f.errors.map((e) => e.replace(/ in .*$/, '')), [
-    'Could not open the screenshots of pr-7: This command cannot be run due to the error: The system cannot find the file specified.',
-    'Could not open the screenshots of pr-7: no screenshots',
+    'This command cannot be run due to the error: The system cannot find the file specified.',
+    'no screenshots',
   ]);
 });

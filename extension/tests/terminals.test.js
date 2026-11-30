@@ -110,6 +110,13 @@ test('a terminal that shows a tmux pane has its title and folder, read with one 
     { label: '✳ pr-1311 ci [landed]', cwd: '/home/u/ops' },
     { label: 'bash', cwd: '/home/u/kylie' },
   ]);
+  f.list.withPanes(() => read++);
+  assert.deepEqual([read, calls.length], [3, 2], 'a fresh read serves a cycling key at once, without a tmux call');
+  f.list.readAt -= 2000;
+  f.list.withPanes(() => read++);
+  assert.deepEqual([read, calls.length], [3, 4], 'an old read: a new one first');
+  pending.splice(0).forEach((reply) => reply());
+  assert.equal(read, 4);
 });
 
 test('Ctrl+PageDown and Ctrl+PageUp in a terminal follow the order of the Minion HQ rows, then opening order, skip a hidden terminal and wrap around', () => {
@@ -143,6 +150,29 @@ test('Ctrl+PageDown and Ctrl+PageUp skip a terminal that works or that the user 
   d.name = '◑ pr-4 d';
   next();
   assert.equal(f.vscode.window.activeTerminal, a, 'without another idle terminal, the active one stays');
+});
+
+test('Ctrl+PageDown before VS Code reports the last switch continues from the terminal that it showed', () => {
+  const f = fixture();
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((n) => f.terminal(n));
+  f.vscode.window.terminals.push(a, b, c, d);
+  f.list.order = [a, b, c, d].map((t) => f.list.track(t));
+  for (const t of [a, b, c, d]) t.show = function () { f.shown.push(this.name); }; // the report comes later
+  f.vscode.window.activeTerminal = a;
+  f.list.commands();
+  const next = f.commands.get('scmDiffStats.terminal.focusNext');
+  next(); next();
+  assert.deepEqual(f.shown, ['b', 'c'], 'each key moves one terminal on');
+  f.vscode.window.activeTerminal = b; // the report of the first switch
+  next();
+  assert.deepEqual(f.shown, ['b', 'c', 'd'], 'a late report of an earlier switch does not count');
+  f.vscode.window.activeTerminal = a; // a click on a terminal outside the keys' path
+  f.list.switched.path = [b, c, d];
+  next();
+  assert.deepEqual(f.shown, ['b', 'c', 'd', 'b'], 'from the clicked terminal');
+  f.list.switched.at -= 1000;
+  next();
+  assert.deepEqual(f.shown, ['b', 'c', 'd', 'b', 'b'], 'after a second, from the reported terminal');
 });
 
 test('when the active terminal closes, the terminal of the next row below shows, or of the nearest row above after the last row', () => {

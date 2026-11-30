@@ -3245,6 +3245,10 @@ class StatsViewProvider {
 const TERMINAL_NAMES_MS = 1000;
 // A change of the active terminal at most this long before a close belongs to the close.
 const CLOSE_SWITCH_MS = 1000;
+// The age up to which the cycling keys use the pane titles of the last read.
+const PANES_FRESH_MS = 2 * TERMINAL_NAMES_MS;
+// The time in which VS Code reports the terminal that a cycling key showed.
+const SWITCH_REPORT_MS = 1000;
 // The fields of a tmux pane that a label shows; the title comes last, as it may hold tabs.
 const TMUX_PANE_FORMAT = '#{session_name}\t#{pane_id}\t#{window_active}#{pane_active}\t#{pane_current_path}\t#{pane_title}';
 
@@ -3270,7 +3274,9 @@ class TerminalList {
     this.attaches = new WeakMap(); // the tmux pane that a terminal's own process attaches, or null
     this.panes = new Map(); // socket arguments + '\n' + target → { title, cwd }
     this.reading = false;
+    this.readAt = 0; // when the last read of the panes ended
     this.waiting = []; // the done callbacks of reads that a running read skipped
+    this.switched = null; // the terminals that the cycling keys showed in a row, and when the last one showed
     this.ids = new WeakMap();
     this.count = 0;
     this.order = []; // the terminal keys in the order the Minion HQ rows show them
@@ -3299,7 +3305,7 @@ class TerminalList {
     if (vscode.window.activeTerminal !== terminal && !left) return;
     const at = this.order.indexOf(this.ids.get(terminal));
     if (at < 0) return;
-    this.readPanes(() => {
+    this.withPanes(() => {
       const all = userTerminals();
       const row = (key) => all.find((t) => t !== terminal && this.ids.get(t) === key);
       const rows = [...this.order.slice(at + 1), ...this.order.slice(0, at).reverse()].map(row).filter(Boolean);
@@ -3320,16 +3326,24 @@ class TerminalList {
 
   // Ctrl+PageDown and Ctrl+PageUp in a terminal show the next idle terminal
   // in the order the Minion HQ rows show them, then the others in opening order.
+  // VS Code reports the new active terminal only after a round trip to the
+  // window, so a key before that report continues from the terminal that the
+  // last key showed.
   focusNext(step) {
-    this.readPanes(() => {
+    this.withPanes(() => {
       const all = userTerminals();
       const shown = this.order.map((key) => all.find((t) => this.ids.get(t) === key)).filter(Boolean);
       const rows = [...shown, ...all.filter((t) => !shown.includes(t))];
-      const at = rows.indexOf(vscode.window.activeTerminal);
+      const active = vscode.window.activeTerminal, s = this.switched;
+      const unreported = s && Date.now() - s.at < SWITCH_REPORT_MS && s.path.includes(active);
+      const from = unreported ? s.path[s.path.length - 1] : active;
+      const at = rows.indexOf(from);
       const start = at < 0 ? (step > 0 ? -1 : rows.length) : at;
       for (let i = 1; i <= rows.length; i++) {
         const t = rows[(((start + step * i) % rows.length) + rows.length) % rows.length];
-        if (t !== vscode.window.activeTerminal && this.idle(t)) return t.show();
+        if (t === from || !this.idle(t)) continue;
+        this.switched = { path: [...(unreported ? s.path : [active]), t], at: Date.now() };
+        return t.show();
       }
     });
   }
@@ -3367,6 +3381,13 @@ class TerminalList {
     return { label: label || 'terminal', cwd };
   }
 
+  // Call done at once while the visible view's read each second keeps the pane
+  // titles fresh, else after a new read.
+  withPanes(done) {
+    if (Date.now() - this.readAt < PANES_FRESH_MS) done();
+    else this.readPanes(done);
+  }
+
   // Read the panes of each tmux socket that a terminal shows, with one tmux
   // call per socket, then call done. A read that still runs skips the next one
   // and calls its done at its own end.
@@ -3393,6 +3414,7 @@ class TerminalList {
         }
         if (--left) return;
         this.panes = panes;
+        this.readAt = Date.now();
         this.reading = false;
         done();
         this.waiting.splice(0).forEach((next) => next());

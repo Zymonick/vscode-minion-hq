@@ -405,7 +405,11 @@ Terminal`, which replace VS Code's group commands on these keys: they show the
 next or previous idle terminal in the order of the rows, then the terminals
 that the rows do not show yet in opening order, and wrap around. They skip a
 `hideFromUser` terminal. Without an active terminal they start at the first
-or last terminal. Without another idle terminal they change nothing.
+or last terminal. Without another idle terminal they change nothing. They
+act at once on the pane titles of the last read when it ended less than 2
+seconds ago, and read the panes first otherwise. A key that follows within 1
+second, before VS Code reports the terminal that the last key showed,
+continues from that terminal.
 
 Ctrl+Alt+N (Cmd+Alt+N on a Mac) runs `New Claude Session` in any part of the
 window. It starts `claude` as [Claude per PR](#claude-per-pr) does, without

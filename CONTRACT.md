@@ -435,6 +435,11 @@ and focuses the terminal. Without the `claude` CLI it shows an error and opens
 no terminal. In a terminal, the key runs the command only when
 `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`.
 
+In a terminal, Shift+Enter sends Esc and Enter, the bytes of Alt+Enter, so
+Claude adds a line break to its prompt and does not send it. Without this key,
+VS Code sends a plain Enter for Shift+Enter, and Claude in tmux cannot see the
+Shift. In a plain shell, the key does nothing.
+
 ## Background Claude sessions
 
 `claude --bg`, as `/fork-pr` runs it, starts a Claude session without a

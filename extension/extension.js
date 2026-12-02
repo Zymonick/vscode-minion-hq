@@ -443,15 +443,68 @@ const CASE_URL = 'https://kylie.duett-boutiques.ch/case/';
 // Serials whose "PR N — …" squash commit is on master, each with that commit.
 // Worktrees share refs, so one log per master revision answers for every row in
 // the window.
-let landedCache = { sha: null, serials: new Map() };
+const landedCache = { sha: null, serials: new Map() };
 async function landedSerials(repoPath, masterSha) {
-  if (!masterSha) return new Map();
-  if (landedCache.sha === masterSha) return landedCache.serials;
-  const r = await gitFull(repoPath, ['log', '--format=%H %s', '-1000', masterSha]);
+  return squashSerials(repoPath, masterSha, landedCache);
+}
+
+async function squashSerials(repoPath, sha, cache) {
+  if (!sha) return new Map();
+  if (cache.sha === sha) return cache.serials;
+  const r = await gitFull(repoPath, ['log', '--format=%H %s', '-1000', sha]);
   const serials = new Map();
   for (const m of r.out.matchAll(/^([0-9a-f]+) PR (\d+) [—–-]/gm)) if (!serials.has(+m[2])) serials.set(+m[2], m[1]);
-  if (r.code === 0) landedCache = { sha: masterSha, serials };
+  if (r.code === 0) Object.assign(cache, { sha, serials });
   return serials;
+}
+
+// A landed PR is deployed when the commit that prd runs contains its squash
+// commit. prd's deploy.log names that commit: the last ./deploy.sh run whose
+// "Code updated to <sha>" line is followed by "Deployment succeeded.". The
+// observer's read-only kylie-logs shell serves the log. Only a landed row that
+// is not known as deployed asks, at most once a minute. Deployments only move
+// forward, so a read without a success keeps the last known commit.
+const DEPLOY_READ_MS = 60000;
+const deployedCache = { sha: null, serials: new Map() };
+let deployRead = { at: -Infinity, short: null, pending: null };
+
+function readDeployLog() {
+  return new Promise((resolve) => {
+    cp.execFile('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 'kylie-logs', 'tail deploy.log 60'],
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+        if (err) log('deploy log: ' + (err.killed ? 'timed out' : String(err.message).split('\n')[0]));
+        resolve(err ? null : stdout);
+      });
+  });
+}
+
+function deployedCommit(text) {
+  let updated = null, deployed = null;
+  for (const line of (text || '').split('\n')) {
+    const m = line.match(/ Code updated to ([0-9a-f]{7,40})\s*$/);
+    if (m) updated = m[1];
+    else if (/ Deployment started\s*$/.test(line)) updated = null;
+    else if (/ Deployment succeeded\.\s*$/.test(line) && updated) deployed = updated;
+  }
+  return deployed;
+}
+
+function deployedShort() {
+  if (deployRead.pending) return deployRead.pending;
+  if (Date.now() - deployRead.at < DEPLOY_READ_MS) return Promise.resolve(deployRead.short);
+  const pending = readDeployLog().then((text) => {
+    deployRead = { at: Date.now(), short: deployedCommit(text) || deployRead.short, pending: null };
+    return deployRead.short;
+  });
+  deployRead.pending = pending;
+  return pending;
+}
+
+async function isDeployed(repoPath, serial) {
+  if (deployedCache.serials.has(serial)) return true;
+  const short = await deployedShort();
+  const sha = short && (await git(repoPath, ['rev-parse', '--verify', '--quiet', short + '^{commit}'])).trim();
+  return (await squashSerials(repoPath, sha, deployedCache)).has(serial);
 }
 
 // PRs whose .ci/pr-N.lock a live process holds — a `ci test` / `ci land` run in
@@ -507,7 +560,9 @@ async function collectPr(repoPath, masterSha, testing, readiness) {
   const facts = prFacts(repoPath, serial);
   const known = fs.existsSync(ciStateDir(repoPath)); // an unrelated repo named pr-N stays untagged
   let status = '', statusLabel;
-  if ((await landedSerials(repoPath, masterSha)).has(serial)) status = 'landed';
+  if ((await landedSerials(repoPath, masterSha)).has(serial)) {
+    status = (await isDeployed(repoPath, serial)) ? 'deployed' : 'landed';
+  }
   else if (testing && testing.has(serial)) status = 'testing';
   else if (readiness) { status = readiness.state; statusLabel = readiness.statusLabel; }
   else if (known) status = 'wip';
@@ -534,11 +589,12 @@ function prFacts(repoPath, serial) {
 async function collectLandedRow(kylie, repoPath, serial, hash) {
   const files = await commitFilesOf(kylie, hash);
   const [short, when] = (await git(kylie, ['show', '-s', '--format=%h%x02%cr', hash])).trim().split('\x02');
+  const status = (await isDeployed(kylie, serial)) ? 'deployed' : 'landed';
   return {
     repoPath, name: 'pr-' + serial, branch: '', group: '', postponed: false,
     staged: [], unstaged: [], untracked: [], totals: { add: 0, del: 0 }, vsMaster: null, commits: [],
     landed: { kylie, hash, short: short || hash.slice(0, 8), when: when || '', files, totals: sumFiles(files) },
-    pr: { ...prFacts(repoPath, serial), status: 'landed', conflicts: [], estimate: estimateSummary(kylie, serial) },
+    pr: { ...prFacts(repoPath, serial), status, conflicts: [], estimate: estimateSummary(kylie, serial) },
   };
 }
 
@@ -1312,6 +1368,7 @@ function getHtml(nonce) {
   .prst, .pr-origin, .pr-custom-label, .pr-conflicts { margin-left: 7px; font-size: .85em; font-weight: 600; cursor: default; }  .pr-origin, .pr-custom-label { color: var(--vscode-descriptionForeground); }
   .pr-conflicts { color: var(--vscode-editorWarning-foreground, #cca700); }
   .prst-landed { color: var(--vscode-charts-blue, #75beff); }
+  .prst-deployed { color: var(--vscode-charts-green, #89d185); }
   .prst-testing { color: var(--vscode-charts-yellow, #d7ba7d); }
   .prst-blocked, .prst-checks-outdated, .prst-checks-missing, .prst-agent-sign-off-missing,
   .prst-agent-review-outdated, .prst-agent-sign-off-incomplete, .prst-agent-sign-off-outdated,
@@ -1356,9 +1413,13 @@ state.collapsed = state.collapsed || {};
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
+// A landed PR stays landed after prd deploys it.
+const isLandedStatus = (status) => status === 'landed' || status === 'deployed';
+
 // One task marker; checks, agent review and actions stay in its tooltip.
 const PR_STATUS_TIP = {
-  landed: 'landed — master carries the squash commit for this PR',
+  landed: 'landed — master carries the squash commit for this PR; prd does not run it yet',
+  deployed: 'deployed — the last successful ./deploy.sh on prd put the squash commit of this PR live',
   testing: 'testing — a live ci test / ci land run holds the lock for this PR',
   ready: 'Completion and verification recorded for the current revision',
   wip: 'Work in progress; passed checks do not establish completion',
@@ -1379,7 +1440,7 @@ const PR_PREFIX = '<span class="pfx">pr-</span>';
 function prTag(pr, ci, repoPath) {
   if (!pr || !pr.status) return '';
   const schema = pr.statusLabel === 'blocked: awaiting schema' && repoPath;
-  const reason = pr.status === 'landed' || pr.status === 'testing'
+  const reason = isLandedStatus(pr.status) || pr.status === 'testing'
     ? PR_STATUS_TIP[pr.status]
     : [pr.reason || PR_STATUS_TIP[pr.status] || pr.status, ci?.checkLabel, ci?.reviewLabel,
       schema && 'Click: open the model changes after the last migration'].filter(Boolean).join('\\n');
@@ -1387,7 +1448,7 @@ function prTag(pr, ci, repoPath) {
   const custom = pr.customLabel
     ? '<span class="pr-custom-label" title="Custom label: ' + esc(pr.customLabel) + '">[' + esc(pr.customLabel) + ']</span>'
     : '';
-  const conflicts = pr.status !== 'landed' && pr.conflicts && pr.conflicts.length
+  const conflicts = !isLandedStatus(pr.status) && pr.conflicts && pr.conflicts.length
     ? '<span class="pr-conflicts" title="Text conflict with open PRs"><span class="long">conflicts </span><span class="short">c</span>'
       + esc(pr.conflicts.join(', ')) + '</span>'
     : '';
@@ -1560,7 +1621,7 @@ function groupedFiles(depth, repoPath, list, files, fileHtml) {
 // Postponed PRs follow under one header that starts collapsed, landed PRs last.
 const POSTPONED = '~postponed';
 const LANDED = '~landed';
-const isLanded = (r) => !!(r.pr && r.pr.status === 'landed');
+const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
 function groupKey(r) {
   if (r.name.toLowerCase() === 'kylie') return null;
   return isLanded(r) ? LANDED : r.postponed ? POSTPONED : r.group || '';

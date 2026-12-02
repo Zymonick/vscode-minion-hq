@@ -76,6 +76,15 @@ commit diff from the Kylie checkout. The row has no Claude control.
 The repository scan reads these rows with Git in the Kylie checkout, only for
 the PRs that a terminal names; it adds no polling.
 
+A landed PR, with or without its worktree, shows `[deployed]` in place of
+`[landed]` when the commit that prd runs contains its squash commit. That commit
+is the last `Code updated to <sha>` line of prd's `deploy.log` that a
+`Deployment succeeded.` line of the same `./deploy.sh` run follows. The scan
+reads the last 60 lines with `ssh kylie-logs 'tail deploy.log 60'`, at most
+once a minute and only while a landed row is not known as deployed. A failed
+read, or a read without such a run, keeps the last known commit. The deployed
+row stays under the `landed` header.
+
 ## Narrow view
 
 A row that does not fit truncates its parts with an ellipsis in this order:

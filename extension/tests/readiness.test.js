@@ -220,7 +220,7 @@ test('manual labels render separately before readiness and retain its actions', 
     assert.equal([...root.innerHTML.matchAll(/<span class="prst /g)].length, 1);
     assert.ok(root.innerHTML.includes(status === 'ready to land' ? f.report.next : 'Concrete next action'));
   }
-  for (const status of ['testing', 'landed']) {
+  for (const status of ['testing', 'landed', 'deployed']) {
     const ci = await f.collect();
     const pr = await f.collectPr(f.repo, 'master', new Set([7]), ci);
     pr.status = status;

@@ -141,6 +141,31 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
   assert.doesNotMatch(root.innerHTML, /class="term/);
 });
 
+test('a terminal whose Claude session runs on Fable carries the Fable mark in its PR row and in its terminal row', () => {
+  const f = fixture();
+  const root = { innerHTML: '' };
+  let receive;
+  const script = f.getHtml('N').match(/<script nonce="N">([^]*)<\/script>/)[1];
+  vm.runInNewContext(script, {
+    acquireVsCodeApi: () => ({ getState: () => ({ collapsed: {} }), setState() {}, postMessage() {} }),
+    document: { getElementById: () => root, addEventListener() {} },
+    window: { addEventListener: (type, handler) => { if (type === 'message') receive = handler; } },
+  });
+  const pr7 = { repoPath: '/w/pr-7', name: 'pr-7', branch: 'pr-7', totals: { add: 0, del: 0 }, staged: [], unstaged: [],
+    untracked: [], commits: [], pr: { serial: 7, status: 'wip' } };
+  receive({ data: { type: 'data', repos: [pr7], terminals: [
+    { key: '1', name: '✳ kylie-b7', repoPath: null, active: false, claude: true, fable: true },
+    { key: '2', name: '✳ pr-7 opus', repoPath: '/w/pr-7', active: false, claude: true, fable: false },
+    { key: '3', name: '◐ pr-7 fable', repoPath: '/w/pr-7', active: false, claude: true, fable: true },
+  ] } });
+  const html = root.innerHTML;
+  const mark = '<svg class="fable" [^>]*aria-label="Fable"><title>Fable</title>';
+  assert.match(html, new RegExp('<span class="name">✳ kylie-b7</span>' + mark));
+  assert.match(html, /<span class="term" data-term="2" title="✳ pr-7 opus">✳<\/span>/);
+  assert.match(html, new RegExp('<span class="term" data-term="3" title="◐ pr-7 fable · Fable">◐' + mark));
+  assert.equal([...html.matchAll(/class="fable"/g)].length, 2);
+});
+
 test('a publish with unchanged rows leaves the rows in place, so a click during a refresh is not lost', () => {
   const f = fixture();
   let html = '', writes = 0, receive;

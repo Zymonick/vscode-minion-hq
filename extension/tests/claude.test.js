@@ -73,7 +73,7 @@ function fixture(t) {
     TerminalExitReason: { Unknown: 0, Shutdown: 1, Process: 2, User: 3, Extension: 4 },
   };
   const env = { ...process.env, HOME: home, PATH: bin };
-  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, claudeTmux, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession });', {
+  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, claudeTmux, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
     module: { exports: {} }, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
     process: Object.assign(Object.create(process), { env }),
     require: (name) => name === 'vscode' ? vscode : require(name),
@@ -291,6 +291,33 @@ test("the Claude sessions of this window's terminals are found below the termina
   fs.writeFileSync(sessions, JSON.stringify({ pid: process.pid, sessionId: id, cwd: f.workspace,
     procStart: procStart(process.pid), entrypoint: 'sdk-cli' }));
   assert.deepEqual(Array.from(await f.claudeTerminalSessions()), []);
+});
+
+test("a terminal's Claude session has the model of its last reply, read again when the transcript grows", async (t) => {
+  const f = fixture(t);
+  const id = '11111111-1111-4111-8111-111111111111';
+  f.live(id, process.pid);
+  const claude = f.terminal('claude', process.pid);
+  f.terminals.push(claude);
+  const project = path.join(f.env.HOME, '.claude', 'projects', f.workspace.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(project, { recursive: true });
+  const transcript = path.join(project, id + '.jsonl');
+  const line = (entry) => JSON.stringify(entry) + '\n';
+  const reply = (model, extra = {}) => line({ type: 'assistant', message: { model, content: [] }, ...extra });
+  fs.writeFileSync(transcript, line({ type: 'user', message: { content: 'go' } }));
+  assert.equal(f.terminalModel(claude), null, 'a terminal has no session before the scan');
+  await f.claudeTerminalSessions();
+  assert.equal(f.terminalModel(claude), null, 'a session has no model before its first reply');
+  fs.appendFileSync(transcript, reply('claude-opus-5-5'));
+  assert.equal(f.terminalModel(claude), 'claude-opus-5-5');
+  fs.appendFileSync(transcript, reply('claude-fable-5-2') + reply('claude-haiku-5-5', { isSidechain: true })
+    + reply('<synthetic>') + line({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(100000) }] } }));
+  assert.equal(f.terminalModel(claude), 'claude-fable-5-2', 'subagent replies and notes are not the model of the session');
+
+  // A record whose pid now belongs to another process is no session of the terminal.
+  f.live(id, process.pid, '1');
+  await f.claudeTerminalSessions();
+  assert.equal(f.terminalModel(claude), null);
 });
 
 test("a terminal that attaches a tmux session shows that session's Claude, in terminal order", async (t) => {

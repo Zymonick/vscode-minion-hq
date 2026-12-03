@@ -1362,6 +1362,8 @@ function getHtml(nonce) {
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
   .claude:hover, .case:hover { opacity: 1; }
   .term { margin-left: 8px; flex: none; padding: 0 3px; border-radius: 3px; opacity: .8; }
+  .fable { color: var(--vscode-charts-purple, #b180d7); flex: none; margin-left: 4px; vertical-align: -1px; }
+  .term .fable { margin-left: 1px; }
   .term:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
   .term.term-on { opacity: 1; outline: 1px solid var(--vscode-focusBorder); }
   .row.term-on { background: var(--vscode-list-inactiveSelectionBackground); }
@@ -1683,7 +1685,7 @@ function render() {
   if (loose.length) {
     const tc = isCollapsed('p|~terminals', false);
     h += row(0, { grp: true, twist: tc, name: 'terminals (' + loose.length + ')', act: 't|p|~terminals|0' });
-    if (!tc) for (const t of loose) h += row(1, { name: esc(t.name), act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
+    if (!tc) for (const t of loose) h += row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
   }
   // Ctrl+PageDown and Ctrl+PageUp follow the terminals in the order of the rows.
   const order = [...loose, ...shown.flatMap((r) => terminals.filter((t) => t.repoPath === r.repoPath))].map((t) => t.key);
@@ -1720,7 +1722,7 @@ function render() {
     // A PR's terminals show their live mark; a click shows the terminal.
     const own = terminals.filter((t) => t.repoPath === r.repoPath);
     const termHtml = own.map((t) => '<span class="term' + (t.active ? ' term-on' : '') + '" data-term="' + esc(t.key)
-      + '" title="' + esc(t.name) + '">' + esc(terminalMark(t.name)) + '</span>').join('');
+      + '" title="' + esc(t.name + (t.fable ? ' · Fable' : '')) + '">' + esc(terminalMark(t.name)) + (t.fable ? FABLE_MARK : '') + '</span>').join('');
     // Each PR opens its Claude session in a VS Code terminal; while a Claude
     // terminal of the PR is open, its mark replaces the Claude control.
     const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude) ? '<span class="claude" data-claude="' + esc(r.repoPath) + '" title="'
@@ -1832,6 +1834,10 @@ function openSession(repoPath) {
 }
 
 // The leading mark of a terminal name, such as Claude's ✳ or ◐, or a prompt.
+// A terminal whose Claude session runs on Fable carries a small purple book.
+const FABLE_MARK = '<svg class="fable" width="10" height="10" viewBox="0 0 16 16" role="img" aria-label="Fable"><title>Fable</title>'
+  + '<path d="M8 3.5C6.4 2.3 4 2 1.5 2.5v10C4 12 6.4 12.3 8 13.5c1.6-1.2 4-1.5 6.5-1v-10C12 2 9.6 2.3 8 3.5zM8 3.5v10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+
 function terminalMark(name) {
   const m = /^\\s*([^\\p{L}\\p{N}\\s])/u.exec(name || '');
   return m ? m[1] : '›_';
@@ -2394,6 +2400,8 @@ async function claudeTerminalSessions(tmux = NO_TMUX) {
     const pane = tmux.sessions.find((s) => s.name === tmuxTerminals.get(terminal));
     const pid = pane ? pane.pid : await terminal.processId;
     const session = pid && claudeInTree(pid);
+    if (session) terminalSessions.set(terminal, session);
+    else terminalSessions.delete(terminal);
     if (session && !sessions.some((s) => s.id === session.id)) sessions.push(session);
   }
   return sessions;
@@ -2488,32 +2496,69 @@ function claudeTurnState(line) {
   return !texts.some((text) => CLAUDE_FINISHED_TEXT.test(text));
 }
 
-// Whether the last turn of a Claude transcript did not finish: its process
-// ended while Claude answered, ran a tool or waited for the API. The file is
-// read from its end, in parts that grow until a message of the conversation
-// is found.
-function claudeTurnUnfinished(transcript) {
+// The first value other than null that pick gives for the lines of a
+// transcript from its end, or null. The file is read from its end, in parts
+// that grow from tail bytes until pick gives a value.
+function fromTranscriptEnd(transcript, pick, tail = 1 << 18) {
   let fd = null;
   try {
     fd = fs.openSync(transcript, 'r');
     const size = fs.fstatSync(fd).size;
-    for (let tail = 1 << 18; ; tail *= 4) {
+    for (; ; tail *= 4) {
       const start = Math.max(0, size - tail);
       const buffer = Buffer.alloc(size - start);
       fs.readSync(fd, buffer, 0, buffer.length, start);
       const lines = buffer.toString('utf8').split('\n');
       if (start > 0) lines.shift();
       for (let i = lines.length - 1; i >= 0; i--) {
-        const state = claudeTurnState(lines[i]);
-        if (state !== null) return state;
+        const value = pick(lines[i]);
+        if (value !== null) return value;
       }
-      if (start === 0) return false;
+      if (start === 0) return null;
     }
   } catch {
-    return false;
+    return null;
   } finally {
     if (fd !== null) fs.closeSync(fd);
   }
+}
+
+// Whether the last turn of a Claude transcript did not finish: its process
+// ended while Claude answered, ran a tool or waited for the API.
+function claudeTurnUnfinished(transcript) {
+  return fromTranscriptEnd(transcript, claudeTurnState) === true;
+}
+
+// The model of one transcript line that is Claude's reply in the conversation,
+// or null. Subagent replies and Claude's own notes have no model of the session.
+function claudeReplyModel(line) {
+  if (!line.includes('"model"')) return null;
+  let entry;
+  try { entry = JSON.parse(line); } catch { return null; }
+  if (!entry || entry.type !== 'assistant' || entry.isSidechain) return null;
+  const model = entry.message && entry.message.model;
+  return typeof model === 'string' && model !== '<synthetic>' ? model : null;
+}
+
+// The Claude session that each terminal of this window showed at the last scan.
+const terminalSessions = new WeakMap(); // terminal → { id, cwd }
+const replyModels = new Map(); // transcript → { size, model }
+
+// The model of the last reply in the transcript of a terminal's Claude session,
+// or null before the first reply. A /model choice shows with the next reply.
+// The transcript is read again only after it grew.
+function terminalModel(terminal) {
+  const session = terminalSessions.get(terminal);
+  if (!session) return null;
+  const transcript = path.join(process.env.HOME || '', '.claude', 'projects',
+    session.cwd.replace(/[^a-zA-Z0-9]/g, '-'), session.id + '.jsonl');
+  let size;
+  try { size = fs.statSync(transcript).size; } catch { return null; }
+  const known = replyModels.get(transcript);
+  if (known && known.size === size) return known.model;
+  const model = fromTranscriptEnd(transcript, claudeReplyModel, 1 << 16);
+  replyModels.set(transcript, { size, model });
+  return model;
 }
 
 // In record order, each session in a tmux session that no client shows and no
@@ -2894,7 +2939,9 @@ class StatsViewProvider {
     const active = vscode.window.activeTerminal;
     return userTerminals().map((t) => {
       const key = list.track(t), look = list.look(t);
-      return { key, name: look.label, repoPath: terminalPr(t, look, prs), active: t === active, claude: runsClaude(t, look) };
+      const claude = runsClaude(t, look);
+      return { key, name: look.label, repoPath: terminalPr(t, look, prs), active: t === active, claude,
+        fable: claude && /fable/i.test(terminalModel(t) || '') };
     });
   }
 

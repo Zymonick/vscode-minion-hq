@@ -383,7 +383,12 @@ that row's Claude control opened it, when its label starts with the
 PR number, such as `✳ pr-7 …` or `Claude pr-7`, or when its folder is in the
 PR worktree, also after `ci land` deleted it. A PR row shows a mark for each of its terminals before the Claude
 control: the first symbol of the label, such as `✳` or `◐`, or `›_`; the
-tooltip holds the label. While a terminal of the PR runs Claude, its mark
+tooltip holds the label. When the last reply of a terminal's Claude session
+came from a Fable model, a small purple book follows its mark and its label
+in a terminal row, and its mark's tooltip ends with `· Fable`. The agent scan
+finds the session of each terminal; the model comes from the last reply in
+the session's transcript, so a `/model` choice shows with the next reply.
+While a terminal of the PR runs Claude, its mark
 replaces the PR row's Claude control. A terminal runs Claude when the Claude
 control opened it, when it shows a claude tmux session, or when its label
 starts with `Claude` or with Claude's title glyph: `✳`, `◐`–`◓` or a Braille

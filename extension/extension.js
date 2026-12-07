@@ -2823,7 +2823,6 @@ function compareRepoPaths(a, b) {
 const PINS_KEY = 'minionHq.pins';
 const SESSION_PIN = 'session:'; // a Claude session's pin key, before its id
 const pinnedSession = (key) => key.startsWith(SESSION_PIN) && key.slice(SESSION_PIN.length);
-const MAX_PINS = 3; // WhatsApp's limit of pinned chats
 
 class StatsViewProvider {
   constructor() {
@@ -3001,18 +3000,15 @@ class StatsViewProvider {
   }
 
   // A pin keeps a PR row, or a Claude session that a terminal of the window
-  // shows, at the top, as a pinned chat in WhatsApp; at most MAX_PINS rows
-  // are pinned at the same time.
+  // shows, at the top, as a pinned chat in WhatsApp; any number of rows can
+  // be pinned.
   async togglePin(key) {
     const r = this.row(key), id = pinnedSession(key);
     const pinnable = id ? userTerminals().some((t) => terminalSessions.get(t)?.id === id) : r && r.pr && !r.postponed;
     if (!this.store || !pinnable) return;
     const pins = this.pins();
     if (pins[key]) delete pins[key];
-    else if (Object.keys(pins).length >= MAX_PINS) {
-      vscode.window.showInformationMessage(`You can pin only ${MAX_PINS} sessions. Unpin one first.`);
-      return;
-    } else pins[key] = Date.now();
+    else pins[key] = Date.now();
     await this.store.update(PINS_KEY, pins);
     this.push();
   }

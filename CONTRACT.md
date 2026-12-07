@@ -22,8 +22,8 @@ includes a landed row, and excludes a postponed PR. So does the row of a
 terminal without a PR row while it shows a Claude session (see Terminals in
 rows); the pin belongs to the session's id. The control is dim on an
 unpinned row and bright on a pinned row. A
-click pins or unpins the row and never toggles it. At most 3 rows are pinned:
-a fourth pin is refused with a message. Pins are kept in the extension's
+click pins or unpins the row and never toggles it. Any number of rows can be
+pinned. Pins are kept in the extension's
 global state on this machine. A pinned PR leaves its group, also the `landed`
 group, and a pinned session leaves the `terminals` group; both come first,
 before the terminals without a PR row and before Kylie, under one open

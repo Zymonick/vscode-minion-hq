@@ -42,7 +42,7 @@ function host() {
   return { provider, stored, infos, session, record, vscode, pins: () => plain(sent.at(-1).pins) };
 }
 
-test('a click pins or unpins a PR row; a fourth pin is refused while three rows are pinned', async () => {
+test('a click pins or unpins a PR row; any number of rows can be pinned', async () => {
   const h = host();
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-3' });
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
@@ -50,14 +50,13 @@ test('a click pins or unpins a PR row; a fourth pin is refused while three rows 
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5']);
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-7' });
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-9' });
-  assert.deepEqual(h.infos, ['You can pin only 3 sessions. Unpin one first.']);
-  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5', '/w/pr-7']);
+  assert.deepEqual(h.infos, []);
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5', '/w/pr-7', '/w/pr-9']);
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
-  await h.provider.onMessage({ type: 'pin', key: '/w/pr-9' });
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-7', '/w/pr-9']);
 });
 
-test('a landed PR keeps its pin while its row stays; a removed or postponed PR loses its pin and frees its place', async () => {
+test('a landed PR keeps its pin while its row stays; a removed or postponed PR loses its pin', async () => {
   const h = host();
   for (const n of [3, 5, 7]) await h.provider.onMessage({ type: 'pin', key: '/w/pr-' + n });
   h.provider.repos.splice(h.provider.repos.indexOf('/w/pr-3'), 1); // `ci land` deleted the worktree
@@ -69,11 +68,10 @@ test('a landed PR keeps its pin while its row stays; a removed or postponed PR l
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-9' });
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-11' });
-  assert.deepEqual(h.infos, ['You can pin only 3 sessions. Unpin one first.']);
-  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-3', '/w/pr-7', '/w/pr-9']);
+  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-3', '/w/pr-7', '/w/pr-9', '/w/pr-11']);
   h.provider.landed.delete('/w/pr-3'); // the last terminal of the landed PR closed
-  await h.provider.onMessage({ type: 'pin', key: '/w/pr-11' });
-  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-7', '/w/pr-9', '/w/pr-11']);
+  h.provider.push();
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-7', '/w/pr-9', '/w/pr-11']);
 });
 
 test('a click pins and unpins a landed PR without a worktree', async () => {
@@ -93,16 +91,13 @@ test('a Claude session without a PR pins while a terminal shows it, and keeps it
   assert.equal(h.stored['minionHq.pins'], undefined);
   await h.provider.onMessage({ type: 'pin', key: 'session:s1' });
   for (const n of [3, 5, 7]) await h.provider.onMessage({ type: 'pin', key: '/w/pr-' + n });
-  assert.deepEqual(h.infos, ['You can pin only 3 sessions. Unpin one first.']);
-  assert.deepEqual(Object.keys(h.pins()), ['session:s1', '/w/pr-3', '/w/pr-5']);
+  assert.deepEqual(Object.keys(h.pins()), ['session:s1', '/w/pr-3', '/w/pr-5', '/w/pr-7']);
   h.vscode.window.terminals.length = 0; // the window closed; its session stays recorded
   h.provider.push();
-  assert.deepEqual(Object.keys(h.pins()), ['session:s1', '/w/pr-3', '/w/pr-5']);
+  assert.deepEqual(Object.keys(h.pins()), ['session:s1', '/w/pr-3', '/w/pr-5', '/w/pr-7']);
   h.record(['s2']); // the session ended
   h.provider.push();
-  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5']);
-  await h.provider.onMessage({ type: 'pin', key: '/w/pr-7' });
-  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-3', '/w/pr-5', '/w/pr-7']);
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5', '/w/pr-7']);
   h.session('s2');
   await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
   await h.provider.onMessage({ type: 'pin', key: 'session:s2' });

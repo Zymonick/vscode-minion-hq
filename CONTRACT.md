@@ -285,6 +285,10 @@ changes do not open duplicate terminals:
   the process's `TMUX` and `TMUX_PANE`, or else a message names its pid.
   Liveness comes from Claude's session record with a matching process start
   time.
+- A running [background session](#background-claude-sessions), such as a
+  `/fork-pr` fork whose attach terminal closed, focuses the window's open
+  `claude attach <job id>` terminal of that session, or else opens one in a
+  new terminal of the PR.
 - Without a session, `claude` starts in the PR worktree, so its first prompt
   attaches it to the PR.
 

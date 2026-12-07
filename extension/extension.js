@@ -2119,16 +2119,16 @@ function tmuxPaneOf(pid) {
   return socket && pane ? { socket, pane } : null;
 }
 
-// The live process of a Claude session, from Claude's session records. A pid
-// that now names another process no longer matches the record's procStart.
-function claudeSessionPid(sessionId) {
+// The record of a Claude session's live process, from Claude's session records.
+// A pid that now names another process no longer matches the record's procStart.
+function claudeSessionRecord(sessionId) {
   const dir = path.join(process.env.HOME || '', '.claude', 'sessions');
   let names;
   try { names = fs.readdirSync(dir); } catch { return null; }
   for (const name of names) {
     try {
       const meta = JSON.parse(fs.readFileSync(path.join(dir, name)));
-      if (meta.sessionId === sessionId && procStat(meta.pid).start === String(meta.procStart)) return meta.pid;
+      if (meta.sessionId === sessionId && procStat(meta.pid).start === String(meta.procStart)) return meta;
     } catch { /* not a session record, or its process has exited */ }
   }
   return null;
@@ -2171,7 +2171,8 @@ function agentExecutable(command) {
 // of this window shows, also on another tmux server; else resume its newest session without a
 // prompt, so it shows its last reply and runs no turn, or start one in its
 // worktree, where the first prompt attaches it to the PR. A session already
-// running elsewhere is never resumed a second time.
+// running elsewhere is never resumed a second time; a background one opens in
+// `claude attach`.
 async function openClaude(repo) {
   const name = 'Claude ' + repo.name;
   const own = vscode.window.terminals.find((t) => {
@@ -2181,7 +2182,18 @@ async function openClaude(repo) {
   });
   if (own) return own.show();
   const session = claudeSessionForPr(repo.repoPath, repo.pr.serial);
-  const pid = session && claudeSessionPid(session.id);
+  const record = session && claudeSessionRecord(session.id);
+  // A background session, such as a /fork-pr fork whose attach terminal closed.
+  if (record?.kind === 'bg') {
+    const job = attachJob(record);
+    const open = vscode.window.terminals.find((t) => !t.exitStatus
+      && t.creationOptions?.shellArgs?.[0] === 'attach' && t.creationOptions.shellArgs[1] === job);
+    if (open) return open.show();
+    const claude = agentExecutable('claude');
+    if (!claude) throw new Error('the claude CLI is not on PATH or in ~/.local/bin');
+    return attachTerminal(record, claude, { MINION_HQ_CLAUDE_PR: repo.repoPath }).show();
+  }
+  const pid = record?.pid;
   if (pid) {
     const tmux = await claudeTmux();
     const running = await terminalRunning(pid, tmux);
@@ -2613,7 +2625,7 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set()) {
       continue;
     }
     const transcript = path.join(projects, session.cwd.replace(/[^a-zA-Z0-9]/g, '-'), session.id + '.jsonl');
-    const kept = pane || claudeSessionPid(session.id) ? 'it runs already'
+    const kept = pane || claudeSessionRecord(session.id) ? 'it runs already'
       : !fs.existsSync(transcript) ? 'its transcript is gone'
         : !agentExecutable('claude') && 'the claude CLI is not on PATH or in ~/.local/bin';
     if (kept) {
@@ -2642,6 +2654,17 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set()) {
 const FORK_NAME_SUFFIX = ' (Branch)';
 const attachTerminals = new Set(); // the attach terminals that this window opened
 
+// The id that `claude attach` takes for a background session's record.
+const attachJob = (meta) => meta.jobId || meta.sessionId.slice(0, 8);
+
+// A terminal in the session's folder that runs `claude attach <job id>`.
+function attachTerminal(meta, claude, env) {
+  const terminal = vscode.window.createTerminal({ cwd: meta.cwd, shellPath: claude, shellArgs: ['attach', attachJob(meta)],
+    ...(env ? { env } : {}) });
+  attachTerminals.add(terminal);
+  return terminal;
+}
+
 function attachBackgroundSessions(attached, since) {
   const dir = path.join(process.env.HOME || '', '.claude', 'sessions');
   const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
@@ -2659,10 +2682,8 @@ function attachBackgroundSessions(attached, since) {
     const claude = agentExecutable('claude');
     if (!claude) return log('claude attach: the claude CLI is not on PATH or in ~/.local/bin');
     attached.add(meta.sessionId);
-    const job = meta.jobId || meta.sessionId.slice(0, 8);
-    const terminal = vscode.window.createTerminal({ cwd: meta.cwd, shellPath: claude, shellArgs: ['attach', job] });
-    attachTerminals.add(terminal);
-    log(`claude attach: opened ${job} in ${meta.cwd}`);
+    attachTerminal(meta, claude);
+    log(`claude attach: opened ${attachJob(meta)} in ${meta.cwd}`);
   }
 }
 

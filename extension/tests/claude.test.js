@@ -230,6 +230,27 @@ test('a running session is focused in the terminal holding it and never resumed 
   assert.deepEqual(Array.from(f.created[0].shellArgs), ['-ic', `claude --resume ${id}`]);
 });
 
+test('a background PR session opens in a claude attach terminal of the PR, or its open attach terminal is focused', async (t) => {
+  const f = fixture(t);
+  const id = 'f5f95938-26cf-4031-84fd-b14d325d9be8';
+  f.session(id, 'pr-7 invoice [ready to land] invoice export refactor');
+  fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: id,
+    cwd: f.workspace, procStart: procStart(process.pid), entrypoint: 'cli', kind: 'bg', jobId: 'f5f95938' }));
+  // The attach terminal that the fork opened in this window is focused.
+  const fork = f.terminal('fork', 9);
+  fork.creationOptions = { cwd: f.workspace, shellPath: f.claude, shellArgs: ['attach', 'f5f95938'] };
+  f.terminals.push(fork);
+  await f.click();
+  assert.deepEqual(f.created, []);
+  assert.deepEqual(f.shown, ['fork @9']);
+  // After that terminal closed, the click attaches the session in a new terminal of the PR.
+  fork.exitStatus = { code: 0 };
+  await f.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.workspace, shellPath: f.claude,
+    shellArgs: ['attach', 'f5f95938'], env: { MINION_HQ_CLAUDE_PR: f.repo } }]);
+  assert.deepEqual(f.infos, []);
+});
+
 test("a PR session in tmux is focused in the terminal of its client, or attached when no client shows it", async (t) => {
   const f = fixture(t);
   const id = '11111111-1111-4111-8111-111111111111';

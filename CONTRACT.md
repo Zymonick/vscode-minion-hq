@@ -465,8 +465,9 @@ Shift. In a plain shell, the key does nothing.
 `claude --bg`, as `/fork-pr` runs it, starts a Claude session without a
 terminal. The agent scan opens each such session that starts in a workspace
 folder after the window activates in a new terminal, which runs
-`claude attach <job id>` in the session's folder. The terminal does not take
-the focus, because a fork can start while Simon types in another terminal. Only a session whose name
+`claude attach <job id>` in the session's folder. The terminal opens in the
+background: the focus and the visible terminal stay, because a fork can start
+while Simon reads or types in another terminal. The Minion HQ rows list it. Only a session whose name
 ends with ` (Branch)` opens: Kylie's `scripts/fork-session` gives each fork
 that name until the fork creates its PR. A session that Simon moved to the
 background, as with «Move to background and exit» of `/exit`, or started in

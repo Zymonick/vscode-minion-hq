@@ -105,6 +105,25 @@ test('a Claude session without a PR pins while a terminal shows it, and keeps it
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-7']);
 });
 
+test('a pinned Claude session that opens a PR hands its pin time to the PR row; a postponed PR takes no pin', async () => {
+  const h = host();
+  h.provider.terminalList = { track: (t) => t.key, look: (t) => ({ label: t.label }) };
+  h.record(['s1', 's2']);
+  const ideas = Object.assign(h.session('s1'), { key: '1', label: '✳ Ideas' });
+  const mail = Object.assign(h.session('s2'), { key: '2', label: '✳ Mail' });
+  for (const key of ['/w/pr-3', 'session:s1', 'session:s2']) await h.provider.onMessage({ type: 'pin', key });
+  const times = { ...h.stored['minionHq.pins'] };
+  ideas.label = '✳ pr-9 Ideas'; // scripts/rename-session titles the session after `ci new`
+  h.provider.pushTerminals();
+  assert.deepEqual(h.pins(), { '/w/pr-3': times['/w/pr-3'], 'session:s2': times['session:s2'], '/w/pr-9': times['session:s1'] });
+  h.provider.data.get('/w/pr-5').postponed = true;
+  mail.label = '✳ pr-5 Mail';
+  h.provider.pushTerminals();
+  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-3', 'session:s2', '/w/pr-9']);
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-9' });
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', 'session:s2']);
+});
+
 function view() {
   const { getHtml } = vm.runInNewContext(source + '\n({ getHtml });', {
     module: { exports: {} }, process, Buffer,

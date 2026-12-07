@@ -3013,6 +3013,22 @@ class StatsViewProvider {
     this.push();
   }
 
+  // A pinned Claude session whose terminal joins a PR row, as when the
+  // session opens a PR, hands its pin time to that row, which stays pinned in
+  // the same place; a postponed PR takes no pin. True when a pin moved.
+  passSessionPins(terminals) {
+    const all = (this.store && this.store.get(PINS_KEY)) || {};
+    const moves = terminals.filter((t) => t.pin && all[t.pin] && t.repoPath && !this.row(t.repoPath)?.postponed);
+    if (!moves.length) return false;
+    const pins = { ...all };
+    for (const t of moves) {
+      pins[t.repoPath] = pins[t.repoPath] || pins[t.pin];
+      delete pins[t.pin];
+    }
+    this.store.update(PINS_KEY, pins);
+    return true;
+  }
+
   // A row of the view: a repository, or a landed PR without a worktree.
   row(repoPath) {
     return this.data.get(repoPath) || this.landed.get(repoPath);
@@ -3022,6 +3038,7 @@ class StatsViewProvider {
     if (!this.view) return;
     const repos = [...this.repos.filter((r) => this.data.has(r)).map((r) => this.data.get(r)), ...this.landed.values()];
     const terminals = this.terminals();
+    this.passSessionPins(terminals);
     this.terminalsSent = JSON.stringify(terminals);
     this.view.webview.postMessage({
       type: 'data', repos, loading: this.loading,
@@ -3047,6 +3064,7 @@ class StatsViewProvider {
   pushTerminals() {
     if (!this.view) return;
     const terminals = this.terminals();
+    if (this.passSessionPins(terminals)) return this.push();
     const sent = JSON.stringify(terminals);
     if (sent === this.terminalsSent) return;
     this.terminalsSent = sent;

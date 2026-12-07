@@ -18,17 +18,21 @@ count. Headers follow group names in case-insensitive order, and rows without a
 group follow last under `no group`; inside a header, rows keep the order above
 and indent one level, with everything they open.
 A PR row carries a pin control, as a chat in WhatsApp can be pinned; this
-includes a landed row, and excludes a postponed PR. The control is dim on an
+includes a landed row, and excludes a postponed PR. So does the row of a
+terminal without a PR row while it shows a Claude session (see Terminals in
+rows); the pin belongs to the session's id. The control is dim on an
 unpinned row and bright on a pinned row. A
 click pins or unpins the row and never toggles it. At most 3 rows are pinned:
 a fourth pin is refused with a message. Pins are kept in the extension's
 global state on this machine. A pinned PR leaves its group, also the `landed`
-group, and comes first,
+group, and a pinned session leaves the `terminals` group; both come first,
 before the terminals without a PR row and before Kylie, under one open
 `pinned` header with its row count; the newest pin comes first. A PR keeps
 its pin when it lands. It loses its pin when its row disappears, such as when
 the last terminal of a landed PR without a worktree closes, when it is removed
-without landing, or when it is postponed.
+without landing, or when it is postponed. A session keeps its pin while the
+host's record of Claude sessions (see Claude session restore) holds it, also
+across a window restart, and loses it when it leaves the record.
 A PR that `ci postpone` marks with `.ci/pr-N.postponed` leaves its group and
 follows last, after `no group`, under one `postponed` header with its row
 count. That header starts collapsed until the user opens it.

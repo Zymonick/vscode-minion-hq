@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
@@ -7,15 +8,19 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-// The extension host with a stand-in for its global state and the webview.
+// The extension host with a stand-in for its global state, the webview, the
+// window's terminals and a HOME that holds the record of Claude sessions.
 function host() {
   const infos = [], sent = [];
   const stored = {};
-  const vscode = { window: { createOutputChannel: () => ({ appendLine() {} }), showInformationMessage: (m) => infos.push(m) } };
-  const { StatsViewProvider } = vm.runInNewContext(source + '\n({ StatsViewProvider });', {
-    module: { exports: {} }, Buffer, setTimeout, clearTimeout, process,
-    require: (name) => (name === 'vscode' ? vscode : require(name)),
-  });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-hq-pins-'));
+  const vscode = { window: { terminals: [], createOutputChannel: () => ({ appendLine() {} }), showInformationMessage: (m) => infos.push(m) } };
+  const { StatsViewProvider, terminalSessions, writeRestoreRecord } = vm.runInNewContext(
+    source + '\n({ StatsViewProvider, terminalSessions, writeRestoreRecord });', {
+      module: { exports: {} }, Buffer, setTimeout, clearTimeout,
+      process: Object.assign(Object.create(process), { env: { ...process.env, HOME: home } }),
+      require: (name) => (name === 'vscode' ? vscode : require(name)),
+    });
   const provider = new StatsViewProvider();
   provider.store = { get: (key) => stored[key], update: async (key, value) => { stored[key] = plain(value); } };
   provider.view = { webview: { postMessage: (m) => sent.push(m) } };
@@ -26,50 +31,83 @@ function host() {
   }
   provider.repos.push('/w/kylie');
   provider.data.set('/w/kylie', { repoPath: '/w/kylie', name: 'kylie', pr: null });
-  return { provider, stored, infos, pins: () => plain(sent.at(-1).pins) };
+  // A terminal of the window that shows the Claude session id, which the scan recorded.
+  const session = (id) => {
+    const terminal = {};
+    vscode.window.terminals.push(terminal);
+    terminalSessions.set(terminal, { id, cwd: home });
+    return terminal;
+  };
+  const record = (ids) => writeRestoreRecord(ids.map((id) => ({ id, cwd: home })));
+  return { provider, stored, infos, session, record, vscode, pins: () => plain(sent.at(-1).pins) };
 }
 
 test('a click pins or unpins a PR row; a fourth pin is refused while three rows are pinned', async () => {
   const h = host();
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-3' });
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-5' });
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/kylie' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-3' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/kylie' });
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5']);
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-7' });
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-9' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-7' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-9' });
   assert.deepEqual(h.infos, ['You can pin only 3 sessions. Unpin one first.']);
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5', '/w/pr-7']);
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-5' });
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-9' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-9' });
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-7', '/w/pr-9']);
 });
 
 test('a landed PR keeps its pin while its row stays; a removed or postponed PR loses its pin and frees its place', async () => {
   const h = host();
-  for (const n of [3, 5, 7]) await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-' + n });
+  for (const n of [3, 5, 7]) await h.provider.onMessage({ type: 'pin', key: '/w/pr-' + n });
   h.provider.repos.splice(h.provider.repos.indexOf('/w/pr-3'), 1); // `ci land` deleted the worktree
   h.provider.data.delete('/w/pr-3');
   h.provider.landed.set('/w/pr-3', { repoPath: '/w/pr-3', name: 'pr-3', postponed: false, pr: { serial: 3, status: 'landed' } });
   h.provider.data.get('/w/pr-5').postponed = true;
   h.provider.push();
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-7']);
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-5' });
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-9' });
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-11' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-9' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-11' });
   assert.deepEqual(h.infos, ['You can pin only 3 sessions. Unpin one first.']);
   assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-3', '/w/pr-7', '/w/pr-9']);
   h.provider.landed.delete('/w/pr-3'); // the last terminal of the landed PR closed
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-11' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-11' });
   assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-7', '/w/pr-9', '/w/pr-11']);
 });
 
 test('a click pins and unpins a landed PR without a worktree', async () => {
   const h = host();
   h.provider.landed.set('/w/pr-1', { repoPath: '/w/pr-1', name: 'pr-1', postponed: false, pr: { serial: 1, status: 'deployed' } });
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-1' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-1' });
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-1']);
-  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-1' });
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-1' });
   assert.deepEqual(h.pins(), {});
+});
+
+test('a Claude session without a PR pins while a terminal shows it, and keeps its pin while the record holds it', async () => {
+  const h = host();
+  h.session('s1');
+  h.record(['s1', 's2']);
+  await h.provider.onMessage({ type: 'pin', key: 'session:s2' }); // no terminal of the window shows it
+  assert.equal(h.stored['minionHq.pins'], undefined);
+  await h.provider.onMessage({ type: 'pin', key: 'session:s1' });
+  for (const n of [3, 5, 7]) await h.provider.onMessage({ type: 'pin', key: '/w/pr-' + n });
+  assert.deepEqual(h.infos, ['You can pin only 3 sessions. Unpin one first.']);
+  assert.deepEqual(Object.keys(h.pins()), ['session:s1', '/w/pr-3', '/w/pr-5']);
+  h.vscode.window.terminals.length = 0; // the window closed; its session stays recorded
+  h.provider.push();
+  assert.deepEqual(Object.keys(h.pins()), ['session:s1', '/w/pr-3', '/w/pr-5']);
+  h.record(['s2']); // the session ended
+  h.provider.push();
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-5']);
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-7' });
+  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-3', '/w/pr-5', '/w/pr-7']);
+  h.session('s2');
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-5' });
+  await h.provider.onMessage({ type: 'pin', key: 'session:s2' });
+  await h.provider.onMessage({ type: 'pin', key: 'session:s2' });
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-7']);
 });
 
 function view() {
@@ -112,8 +150,29 @@ test('pinned rows lead under an open header, the newest pin first, before the te
     [['/w/pr-7', true, 'Unpin'], ['/w/pr-3', true, 'Unpin'], ['/w/pr-5', false, 'Pin to the top']]);
   v.posted.length = 0;
   v.click({ target: { closest: (selector) => (selector === '.pin' ? { dataset: { pin: '/w/pr-5' } } : null) } });
-  assert.deepEqual(plain(v.posted), [{ type: 'pin', repoPath: '/w/pr-5' }]);
+  assert.deepEqual(plain(v.posted), [{ type: 'pin', key: '/w/pr-5' }]);
   assert.equal(v.saved(), 0, 'the pin control must not collapse or expand its row');
+});
+
+test('a pinned Claude session without a PR row leaves the terminals and leads with the pinned PRs, the newest pin first', () => {
+  const v = view();
+  const terminals = [
+    { key: '1', name: 'bash local', repoPath: null, pin: null },
+    { key: '2', name: '✳ Ideas', repoPath: null, pin: 'session:s1' },
+    { key: '3', name: '✳ pr-3', repoPath: '/w/pr-3', pin: 'session:s3' },
+    { key: '4', name: '✳ Mail', repoPath: null, pin: 'session:s4' },
+  ];
+  const repos = [row('kylie'), row('pr-3'), row('pr-5')];
+  v.send({ type: 'data', terminals, pins: {}, repos });
+  assert.deepEqual(names(v.root.innerHTML), ['terminals (3)', 'bash local', '✳ Ideas', '✳ Mail', 'kylie', 'pr-3', 'pr-5']);
+  assert.deepEqual([...v.root.innerHTML.matchAll(/<span class="pin" data-pin="([^"]*)"/g)].map((m) => m[1]),
+    ['session:s1', 'session:s4', '/w/pr-3', '/w/pr-5']);
+  v.send({ type: 'data', terminals, pins: { 'session:s1': 300, '/w/pr-3': 200, 'session:s4': 100 }, repos });
+  assert.deepEqual(names(v.root.innerHTML), ['pinned (3)', '✳ Ideas', 'pr-3', '✳ Mail', 'terminals (1)', 'bash local', 'kylie', 'no group (1)', 'pr-5']);
+  assert.match(v.root.innerHTML, /<span class="pin pin-on" data-pin="session:s1" title="Unpin">/);
+  assert.deepEqual(plain(v.posted.filter((m) => m.type === 'terminalOrder')).at(-1), { type: 'terminalOrder', keys: ['2', '3', '4', '1'] });
+  v.click({ target: { closest: (selector) => (selector === '.pin' ? { dataset: { pin: 'session:s1' } } : null) } });
+  assert.deepEqual(plain(v.posted.at(-1)), { type: 'pin', key: 'session:s1' });
 });
 
 test('a postponed PR shows no pin and keeps its place; a landed PR shows a pin and leads when pinned', () => {

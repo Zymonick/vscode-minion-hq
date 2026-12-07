@@ -1408,7 +1408,7 @@ let repos = [];
 let loading = true;
 let agents = {};
 let terminals = [];
-let pins = {}; // the time of each pin, by repository path
+let pins = {}; // the time of each pin, by repository path or session pin key
 let sentOrder = null;
 let shownHtml = null;
 const commitFiles = {};
@@ -1631,6 +1631,7 @@ const LANDED = '~landed';
 const HEADER_NAMES = { [PINNED]: 'pinned', [POSTPONED]: 'postponed', [LANDED]: 'landed' };
 const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
 function groupKey(r) {
+  if (r.term) return PINNED;
   if (r.name.toLowerCase() === 'kylie') return null;
   return r.pr && pins[r.repoPath] ? PINNED : isLanded(r) ? LANDED : r.postponed ? POSTPONED : r.group || '';
 }
@@ -1683,21 +1684,27 @@ function render() {
   }
   // A landed PR without a worktree stays only while a terminal belongs to it.
   const rows = repos.filter((r) => !r.landed || terminals.some((t) => t.repoPath === r.repoPath));
-  const grouped = rows.some((r) => r.group || r.postponed || isLanded(r) || pinTime(r));
-  const shown = grouped ? [...rows].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : rows;
+  const rowPaths = new Set(rows.map((r) => r.repoPath));
+  // Terminals without a PR row follow the pinned rows under their own header;
+  // a pinned Claude session among them is a row of the pinned PRs, its pin key
+  // in place of a path.
+  const pinnedTerms = [], loose = [];
+  for (const t of terminals) if (!t.repoPath || !rowPaths.has(t.repoPath)) (pins[t.pin] ? pinnedTerms : loose).push(t);
+  const all = [...rows, ...pinnedTerms.map((t) => ({ term: t, repoPath: t.pin }))];
+  const grouped = all.some((r) => r.group || r.postponed || isLanded(r) || pinTime(r));
+  const shown = grouped ? [...all].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : all;
   const pinned = shown.filter((r) => pinTime(r));
   let h = '';
-  // Terminals without a PR row follow the pinned rows under their own header.
-  const rowPaths = new Set(rows.map((r) => r.repoPath));
-  const loose = terminals.filter((t) => !t.repoPath || !rowPaths.has(t.repoPath));
+  const termRow = (t) => row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '',
+    btns: t.pin ? pinControl(t.pin, !!pins[t.pin]) : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
   let looseHtml = '';
   if (loose.length) {
     const tc = isCollapsed('p|~terminals', false);
     looseHtml += row(0, { grp: true, twist: tc, name: 'terminals (' + loose.length + ')', act: 't|p|~terminals|0' });
-    if (!tc) for (const t of loose) looseHtml += row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
+    if (!tc) for (const t of loose) looseHtml += termRow(t);
   }
   // Ctrl+PageDown and Ctrl+PageUp follow the terminals in the order of the rows.
-  const termsOf = (list) => list.flatMap((r) => terminals.filter((t) => t.repoPath === r.repoPath));
+  const termsOf = (list) => list.flatMap((r) => (r.term ? [r.term] : terminals.filter((t) => t.repoPath === r.repoPath)));
   const order = [...termsOf(pinned), ...loose, ...termsOf(shown.slice(pinned.length))].map((t) => t.key);
   if (JSON.stringify(order) !== sentOrder) {
     sentOrder = JSON.stringify(order);
@@ -1719,6 +1726,10 @@ function render() {
         act: 't|p|' + key + '|' + shut });
     }
     if (key !== null && isCollapsed('p|' + key, !!shut)) continue;
+    if (r.term) {
+      h += termRow(r.term);
+      continue;
+    }
     const d = key === null ? 0 : 1; // rows under a group header indent one level
     const rid = 'r|' + r.repoPath;
     const rd = r.pr ? 1 : 0; // a PR row starts collapsed until it is toggled
@@ -1749,11 +1760,7 @@ function render() {
       + '<rect x="1.5" y="4.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '<path d="M5.5 4.5v-1.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '</svg></span>' : '';
-    // A PR pins or unpins with its pin control, dim until the row is pinned.
-    const pinHtml = r.pr && !r.postponed ? '<span class="pin' + (pinTime(r) ? ' pin-on' : '')
-      + '" data-pin="' + esc(r.repoPath) + '" title="' + (pinTime(r) ? 'Unpin' : 'Pin to the top') + '">'
-      + '<svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="Pin"><g transform="rotate(45 8 8)">'
-      + '<path d="M5 1.5h6V3h-1v4.5l2.5 2V11h-9V9.5L6 7.5V3H5zM7.4 11h1.2v4.5H7.4z" fill="currentColor"/></g></svg></span>' : '';
+    const pinHtml = r.pr && !r.postponed ? pinControl(r.repoPath, !!pinTime(r)) : '';
     // A PR worktree's branch only ever repeats its folder name, so the row shows
     // the CI label instead — the same text the sessions working here are titled
     // with, collapsed or not. Everything else keeps naming its branch.
@@ -1844,6 +1851,13 @@ function render() {
   show(root, h);
 }
 
+// A PR or a Claude session without a PR row pins or unpins with its pin
+// control, dim until the row is pinned.
+const pinControl = (key, on) => '<span class="pin' + (on ? ' pin-on' : '') + '" data-pin="' + esc(key)
+  + '" title="' + (on ? 'Unpin' : 'Pin to the top') + '">'
+  + '<svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="Pin"><g transform="rotate(45 8 8)">'
+  + '<path d="M5 1.5h6V3h-1v4.5l2.5 2V11h-9V9.5L6 7.5V3H5zM7.4 11h1.2v4.5H7.4z" fill="currentColor"/></g></svg></span>';
+
 // The first Claude terminal of a PR, or else what the PR's Claude control opens.
 function openSession(repoPath) {
   const r = repos.find((o) => o.repoPath === repoPath);
@@ -1886,7 +1900,7 @@ document.addEventListener('click', (ev) => {
   }
   const pin = ev.target.closest('.pin');
   if (pin) {
-    vscode.postMessage({ type: 'pin', repoPath: pin.dataset.pin });
+    vscode.postMessage({ type: 'pin', key: pin.dataset.pin });
     return;
   }
   const el = ev.target.closest('.row');
@@ -2807,6 +2821,8 @@ function compareRepoPaths(a, b) {
 }
 
 const PINS_KEY = 'minionHq.pins';
+const SESSION_PIN = 'session:'; // a Claude session's pin key, before its id
+const pinnedSession = (key) => key.startsWith(SESSION_PIN) && key.slice(SESSION_PIN.length);
 const MAX_PINS = 3; // WhatsApp's limit of pinned chats
 
 class StatsViewProvider {
@@ -2967,27 +2983,36 @@ class StatsViewProvider {
     return had || landed.size > 0;
   }
 
-  // The pin time of each PR row that is not postponed, by its path: a PR
-  // loses its pin when its row goes or when it is postponed.
+  // The pin time of each PR row that is not postponed, by its path, and of
+  // each recorded Claude session, by its pin key: a PR loses its pin when its
+  // row goes or when it is postponed, a session when it leaves the record.
   pins() {
     const all = (this.store && this.store.get(PINS_KEY)) || {};
-    return Object.fromEntries(Object.entries(all).filter(([repoPath]) => {
-      const r = this.row(repoPath);
-      return (this.repos.includes(repoPath) || this.landed.has(repoPath)) && (!r || (r.pr && !r.postponed));
+    let recorded = null;
+    return Object.fromEntries(Object.entries(all).filter(([key]) => {
+      const id = pinnedSession(key);
+      if (id) {
+        recorded = recorded || new Set((readRestoreRecord() || []).map((s) => s.id));
+        return recorded.has(id);
+      }
+      const r = this.row(key);
+      return (this.repos.includes(key) || this.landed.has(key)) && (!r || (r.pr && !r.postponed));
     }));
   }
 
-  // A pin keeps a PR row at the top, as a pinned chat in WhatsApp; at most
-  // MAX_PINS rows are pinned at the same time.
-  async togglePin(repoPath) {
-    const r = this.row(repoPath);
-    if (!this.store || !r || !r.pr || r.postponed) return;
+  // A pin keeps a PR row, or a Claude session that a terminal of the window
+  // shows, at the top, as a pinned chat in WhatsApp; at most MAX_PINS rows
+  // are pinned at the same time.
+  async togglePin(key) {
+    const r = this.row(key), id = pinnedSession(key);
+    const pinnable = id ? userTerminals().some((t) => terminalSessions.get(t)?.id === id) : r && r.pr && !r.postponed;
+    if (!this.store || !pinnable) return;
     const pins = this.pins();
-    if (pins[repoPath]) delete pins[repoPath];
+    if (pins[key]) delete pins[key];
     else if (Object.keys(pins).length >= MAX_PINS) {
       vscode.window.showInformationMessage(`You can pin only ${MAX_PINS} sessions. Unpin one first.`);
       return;
-    } else pins[repoPath] = Date.now();
+    } else pins[key] = Date.now();
     await this.store.update(PINS_KEY, pins);
     this.push();
   }
@@ -3016,10 +3041,10 @@ class StatsViewProvider {
     const prs = [...this.data.values(), ...this.landed.values()].filter((r) => r.pr);
     const active = vscode.window.activeTerminal;
     return userTerminals().map((t) => {
-      const key = list.track(t), look = list.look(t);
+      const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
       const claude = runsClaude(t, look);
       return { key, name: look.label, repoPath: terminalPr(t, look, prs), active: t === active, claude,
-        fable: claude && /fable/i.test(terminalModel(t) || '') };
+        fable: claude && /fable/i.test(terminalModel(t) || ''), pin: session ? SESSION_PIN + session.id : null };
     });
   }
 
@@ -3083,7 +3108,7 @@ class StatsViewProvider {
         vscode.window.showErrorMessage(`Could not open Claude for ${repo.name}: ${error.message}`);
       }
     } else if (m.type === 'pin') {
-      await this.togglePin(m.repoPath);
+      await this.togglePin(m.key);
     } else if (m.type === 'case') {
       const repo = this.row(m.repoPath);
       if (!repo || !repo.pr || !repo.pr.caseNumber) return;

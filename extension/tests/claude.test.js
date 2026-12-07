@@ -630,7 +630,7 @@ test('a terminal that opens or starts a command is scanned each second for 15 se
   assert.equal(scans, 19);
 });
 
-test('a new /fork-pr background session of the workspace opens once in a focused attach terminal', (t) => {
+test('a new /fork-pr background session of the workspace opens once in an attach terminal without focus', (t) => {
   const f = fixture(t);
   const record = (pid, fields) => fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({
     pid, procStart: procStart(process.pid), entrypoint: 'cli', cwd: f.workspace, startedAt: 2000, ...fields }));
@@ -650,7 +650,7 @@ test('a new /fork-pr background session of the workspace opens once in a focused
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [
     { cwd: f.workspace, shellPath: f.claude, shellArgs: ['attach', '3fc61690'] },
   ]);
-  assert.deepEqual(f.shown, ['claude']);
+  assert.deepEqual(f.shown, ['claude (no focus)']);
   assert.deepEqual(f.logged, [`claude attach: opened 3fc61690 in ${f.workspace}`]);
 });
 

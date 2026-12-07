@@ -2634,7 +2634,8 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set()) {
 // ── Background Claude sessions ──────────────────────────────────────────────
 // `claude --bg` (/fork-pr) starts a session without a terminal. Each one that
 // starts in a workspace folder after the window activates opens once, in a new
-// focused terminal that runs `claude attach <job id>` in the session's folder.
+// terminal that runs `claude attach <job id>` in the session's folder. The
+// terminal does not take the focus: a fork can start while Simon types elsewhere.
 // Only a /fork-pr session opens: Kylie's scripts/fork-session names it with
 // FORK_NAME_SUFFIX until it creates its PR. A session that Simon moved to the
 // background or started in `claude agents` already has his attention there.
@@ -2661,7 +2662,7 @@ function attachBackgroundSessions(attached, since) {
     const job = meta.jobId || meta.sessionId.slice(0, 8);
     const terminal = vscode.window.createTerminal({ cwd: meta.cwd, shellPath: claude, shellArgs: ['attach', job] });
     attachTerminals.add(terminal);
-    terminal.show();
+    terminal.show(true);
     log(`claude attach: opened ${job} in ${meta.cwd}`);
   }
 }

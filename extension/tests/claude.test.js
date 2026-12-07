@@ -128,7 +128,7 @@ test('every PR row carries one Claude control, and clicking it asks the host wit
   assert.equal(saved, 0, 'the Claude control must not collapse or expand its row');
 });
 
-test("a PR's newest Claude session resumes in a terminal and continues, in the folder it started in", async (t) => {
+test("a PR's newest Claude session resumes in a terminal without a prompt, in the folder it started in", async (t) => {
   const f = fixture(t);
   f.session('11111111-1111-4111-8111-111111111111', 'pr-7: clear review status');
   f.session('44444444-4444-4444-8444-444444444444', 'pr-7: elsewhere', '/home/someone/other-repo');
@@ -139,21 +139,21 @@ test("a PR's newest Claude session resumes in a terminal and continues, in the f
   f.terminals.push(f.terminal('Claude pr-70', 0), f.terminal('Claude pr-7', 0, { code: 0 }));
   await f.click();
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.repo, env: { MINION_HQ_CLAUDE_PR: f.repo },
-    shellPath: '/bin/bash', shellArgs: ['-ic', 'claude --resume 22222222-2222-4222-8222-222222222222 continue'] }]);
+    shellPath: '/bin/bash', shellArgs: ['-ic', 'claude --resume 22222222-2222-4222-8222-222222222222'] }]);
   assert.deepEqual(f.shown, ['claude']);
 
   f.created.length = 0;
   f.session('77777777-7777-4777-8777-777777777777', 'pr-7: clear review status');
   await f.click();
   assert.equal(f.created[0].cwd, f.workspace);
-  assert.deepEqual(Array.from(f.created[0].shellArgs), ['-ic', 'claude --resume 77777777-7777-4777-8777-777777777777 continue']);
+  assert.deepEqual(Array.from(f.created[0].shellArgs), ['-ic', 'claude --resume 77777777-7777-4777-8777-777777777777']);
 
   // A session that started in another folder, such as a Remote Control service's, belongs to the PR as well.
   f.created.length = 0;
   f.session('88888888-8888-4888-8888-888888888888', 'pr-7: rename without pr', '/home/someone/other-repo');
   await f.click();
   assert.equal(f.created[0].cwd, '/home/someone/other-repo');
-  assert.deepEqual(Array.from(f.created[0].shellArgs), ['-ic', 'claude --resume 88888888-8888-4888-8888-888888888888 continue']);
+  assert.deepEqual(Array.from(f.created[0].shellArgs), ['-ic', 'claude --resume 88888888-8888-4888-8888-888888888888']);
   assert.deepEqual(f.errors, []);
 });
 
@@ -227,7 +227,7 @@ test('a running session is focused in the terminal holding it and never resumed 
   fs.rmSync(path.join(f.sessions, outside + '.json'));
   f.live(id, process.pid, '1');
   await f.click();
-  assert.deepEqual(Array.from(f.created[0].shellArgs), ['-ic', `claude --resume ${id} continue`]);
+  assert.deepEqual(Array.from(f.created[0].shellArgs), ['-ic', `claude --resume ${id}`]);
 });
 
 test("a PR session in tmux is focused in the terminal of its client, or attached when no client shows it", async (t) => {

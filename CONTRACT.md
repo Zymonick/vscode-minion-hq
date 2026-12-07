@@ -258,8 +258,9 @@ changes do not open duplicate terminals:
 - A running terminal of the PR is focused, including an existing `Claude pr-N`
   terminal.
 - Otherwise the PR's newest Claude session resumes with
-  `claude --resume <id> continue` in the folder it started in, so it continues
-  its work at once. A session belongs to the PR when its id in
+  `claude --resume <id>` in the folder it started in, without a prompt. It
+  shows its last reply and runs no turn until the user sends a prompt or a
+  command. A session belongs to the PR when its id in
   `.ci/session-titles` has a title `scripts/rename-session` began with that
   `pr-N`, and its transcript lies in any Claude project directory, also of a
   folder outside Kylie such as the one of a Remote Control service. The folder
@@ -276,9 +277,9 @@ changes do not open duplicate terminals:
   attaches it to the PR.
 
 `claude` is the terminal's process, not a command typed into a shell. Minion HQ
-sends no prompt other than the `continue` of a click-resumed session or of a
-restored session whose last turn did not finish, and starts no CI run or
-agent work by itself. Clicking the
+sends no prompt other than the `continue` of a
+[restored session](#claude-session-restore) whose last turn did not finish,
+and starts no CI run or agent work by itself. Clicking the
 control never toggles the row; the terminal that it shows opens the row as
 [Expansion](#expansion) describes. Look a PR's session up on click, never during
 refresh, polling, or agent scans.

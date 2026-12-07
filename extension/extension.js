@@ -1726,7 +1726,7 @@ function render() {
     // Each PR opens its Claude session in a VS Code terminal; while a Claude
     // terminal of the PR is open, its mark replaces the Claude control.
     const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude) ? '<span class="claude" data-claude="' + esc(r.repoPath) + '" title="'
-      + esc('Claude: open the terminal for ' + r.name + ', continuing its session or starting one') + '">✻</span>' : '';
+      + esc('Claude: open the terminal for ' + r.name + ': show its session without a prompt, or start one') + '">✻</span>' : '';
     // A PR that ci case linked to a Kylie Case opens the Case in the browser.
     const caseNumber = r.pr && r.pr.caseNumber;
     const caseHtml = caseNumber ? '<span class="case" data-case="' + esc(r.repoPath) + '" title="'
@@ -2142,9 +2142,10 @@ function agentExecutable(command) {
 }
 
 // Focus the PR's Claude terminal, or attach its tmux session that no terminal
-// of this window shows, also on another tmux server; else resume its newest session with the prompt
-// `continue`, or start one in its worktree, where the first prompt attaches it
-// to the PR. A session already running elsewhere is never resumed a second time.
+// of this window shows, also on another tmux server; else resume its newest session without a
+// prompt, so it shows its last reply and runs no turn, or start one in its
+// worktree, where the first prompt attaches it to the PR. A session already
+// running elsewhere is never resumed a second time.
 async function openClaude(repo) {
   const name = 'Claude ' + repo.name;
   const own = vscode.window.terminals.find((t) => {
@@ -2173,7 +2174,7 @@ async function openClaude(repo) {
   if (!agentExecutable('claude')) throw new Error('the claude CLI is not on PATH or in ~/.local/bin');
   // A fixed VS Code terminal name hides Claude's live title, whose ◐/◑ prefix
   // marks a working session and ✳ one that is idle or waiting for input.
-  claudeTerminal(session ? session.cwd : repo.repoPath, session ? ['--resume', session.id, 'continue'] : [],
+  claudeTerminal(session ? session.cwd : repo.repoPath, session ? ['--resume', session.id] : [],
     { MINION_HQ_CLAUDE_PR: repo.repoPath }).show();
 }
 

@@ -1632,7 +1632,7 @@ const HEADER_NAMES = { [PINNED]: 'pinned', [POSTPONED]: 'postponed', [LANDED]: '
 const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
 function groupKey(r) {
   if (r.name.toLowerCase() === 'kylie') return null;
-  return isLanded(r) ? LANDED : r.postponed ? POSTPONED : r.pr && pins[r.repoPath] ? PINNED : r.group || '';
+  return r.pr && pins[r.repoPath] ? PINNED : isLanded(r) ? LANDED : r.postponed ? POSTPONED : r.group || '';
 }
 const pinTime = (r) => (groupKey(r) === PINNED ? pins[r.repoPath] : 0);
 
@@ -1749,8 +1749,8 @@ function render() {
       + '<rect x="1.5" y="4.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '<path d="M5.5 4.5v-1.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '</svg></span>' : '';
-    // A live PR pins or unpins with its pin control, dim until the row is pinned.
-    const pinHtml = r.pr && !isLanded(r) && !r.postponed ? '<span class="pin' + (pinTime(r) ? ' pin-on' : '')
+    // A PR pins or unpins with its pin control, dim until the row is pinned.
+    const pinHtml = r.pr && !r.postponed ? '<span class="pin' + (pinTime(r) ? ' pin-on' : '')
       + '" data-pin="' + esc(r.repoPath) + '" title="' + (pinTime(r) ? 'Unpin' : 'Pin to the top') + '">'
       + '<svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="Pin"><g transform="rotate(45 8 8)">'
       + '<path d="M5 1.5h6V3h-1v4.5l2.5 2V11h-9V9.5L6 7.5V3H5zM7.4 11h1.2v4.5H7.4z" fill="currentColor"/></g></svg></span>' : '';
@@ -2946,20 +2946,20 @@ class StatsViewProvider {
     return had || landed.size > 0;
   }
 
-  // The pin time of each PR that has a worktree and is not postponed, by its
-  // path: a landed, removed or postponed PR loses its pin.
+  // The pin time of each PR row that is not postponed, by its path: a PR
+  // loses its pin when its row goes or when it is postponed.
   pins() {
     const all = (this.store && this.store.get(PINS_KEY)) || {};
     return Object.fromEntries(Object.entries(all).filter(([repoPath]) => {
-      const r = this.data.get(repoPath);
-      return this.repos.includes(repoPath) && (!r || (r.pr && !r.postponed));
+      const r = this.row(repoPath);
+      return (this.repos.includes(repoPath) || this.landed.has(repoPath)) && (!r || (r.pr && !r.postponed));
     }));
   }
 
   // A pin keeps a PR row at the top, as a pinned chat in WhatsApp; at most
   // MAX_PINS rows are pinned at the same time.
   async togglePin(repoPath) {
-    const r = this.data.get(repoPath);
+    const r = this.row(repoPath);
     if (!this.store || !r || !r.pr || r.postponed) return;
     const pins = this.pins();
     if (pins[repoPath]) delete pins[repoPath];

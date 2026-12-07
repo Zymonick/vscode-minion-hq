@@ -44,18 +44,32 @@ test('a click pins or unpins a PR row; a fourth pin is refused while three rows 
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-7', '/w/pr-9']);
 });
 
-test('a landed, removed or postponed PR loses its pin and frees its place', async () => {
+test('a landed PR keeps its pin while its row stays; a removed or postponed PR loses its pin and frees its place', async () => {
   const h = host();
   for (const n of [3, 5, 7]) await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-' + n });
   h.provider.repos.splice(h.provider.repos.indexOf('/w/pr-3'), 1); // `ci land` deleted the worktree
+  h.provider.data.delete('/w/pr-3');
+  h.provider.landed.set('/w/pr-3', { repoPath: '/w/pr-3', name: 'pr-3', postponed: false, pr: { serial: 3, status: 'landed' } });
   h.provider.data.get('/w/pr-5').postponed = true;
   h.provider.push();
-  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-7']);
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', '/w/pr-7']);
   await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-5' });
   await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-9' });
   await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-11' });
-  assert.deepEqual(h.infos, []);
+  assert.deepEqual(h.infos, ['You can pin only 3 sessions. Unpin one first.']);
+  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-3', '/w/pr-7', '/w/pr-9']);
+  h.provider.landed.delete('/w/pr-3'); // the last terminal of the landed PR closed
+  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-11' });
   assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-7', '/w/pr-9', '/w/pr-11']);
+});
+
+test('a click pins and unpins a landed PR without a worktree', async () => {
+  const h = host();
+  h.provider.landed.set('/w/pr-1', { repoPath: '/w/pr-1', name: 'pr-1', postponed: false, pr: { serial: 1, status: 'deployed' } });
+  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-1' });
+  assert.deepEqual(Object.keys(h.pins()), ['/w/pr-1']);
+  await h.provider.onMessage({ type: 'pin', repoPath: '/w/pr-1' });
+  assert.deepEqual(h.pins(), {});
 });
 
 function view() {
@@ -102,10 +116,14 @@ test('pinned rows lead under an open header, the newest pin first, before the te
   assert.equal(v.saved(), 0, 'the pin control must not collapse or expand its row');
 });
 
-test('a landed or postponed PR shows no pin and keeps its place', () => {
+test('a postponed PR shows no pin and keeps its place; a landed PR shows a pin and leads when pinned', () => {
   const v = view();
-  v.send({ type: 'data', pins: { '/w/pr-3': 100, '/w/pr-5': 200 }, repos: [row('kylie'),
-    row('pr-3', { postponed: true }), row('pr-5', { pr: { serial: 5, status: 'landed' } }), row('pr-7')] });
-  assert.deepEqual(names(v.root.innerHTML), ['kylie', 'no group (1)', 'pr-7', 'postponed (1)', 'landed (1)', 'pr-5']);
-  assert.deepEqual([...v.root.innerHTML.matchAll(/data-pin="([^"]*)"/g)].map((m) => m[1]), ['/w/pr-7']);
+  const repos = [row('kylie'), row('pr-3', { postponed: true }), row('pr-5', { pr: { serial: 5, status: 'landed' } }),
+    row('pr-6', { pr: { serial: 6, status: 'deployed' } }), row('pr-7')];
+  v.send({ type: 'data', pins: {}, repos });
+  assert.deepEqual(names(v.root.innerHTML), ['kylie', 'no group (1)', 'pr-7', 'postponed (1)', 'landed (2)', 'pr-5', 'pr-6']);
+  assert.deepEqual([...v.root.innerHTML.matchAll(/data-pin="([^"]*)"/g)].map((m) => m[1]), ['/w/pr-7', '/w/pr-5', '/w/pr-6']);
+  v.send({ type: 'data', pins: { '/w/pr-5': 200 }, repos });
+  assert.deepEqual(names(v.root.innerHTML), ['pinned (1)', 'pr-5', 'kylie', 'no group (1)', 'pr-7', 'postponed (1)', 'landed (1)', 'pr-6']);
+  assert.match(v.root.innerHTML, /<span class="pin pin-on" data-pin="\/w\/pr-5" title="Unpin">/);
 });

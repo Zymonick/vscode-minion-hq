@@ -17,15 +17,18 @@ Kylie appears under one header for each group, with the group name and its row
 count. Headers follow group names in case-insensitive order, and rows without a
 group follow last under `no group`; inside a header, rows keep the order above
 and indent one level, with everything they open.
-A PR row with a worktree carries a pin control, as a chat in WhatsApp can be
-pinned; a landed or postponed PR has none. The control is dim on an unpinned
-row and bright on a pinned row. A
+A PR row carries a pin control, as a chat in WhatsApp can be pinned; this
+includes a landed row, and excludes a postponed PR. The control is dim on an
+unpinned row and bright on a pinned row. A
 click pins or unpins the row and never toggles it. At most 3 rows are pinned:
 a fourth pin is refused with a message. Pins are kept in the extension's
-global state on this machine. A pinned PR leaves its group and comes first,
+global state on this machine. A pinned PR leaves its group, also the `landed`
+group, and comes first,
 before the terminals without a PR row and before Kylie, under one open
-`pinned` header with its row count; the newest pin comes first. A PR loses
-its pin when it lands, is removed or is postponed.
+`pinned` header with its row count; the newest pin comes first. A PR keeps
+its pin when it lands. It loses its pin when its row disappears, such as when
+the last terminal of a landed PR without a worktree closes, when it is removed
+without landing, or when it is postponed.
 A PR that `ci postpone` marks with `.ci/pr-N.postponed` leaves its group and
 follows last, after `no group`, under one `postponed` header with its row
 count. That header starts collapsed until the user opens it.

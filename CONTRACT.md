@@ -18,8 +18,8 @@ count. Headers follow group names in case-insensitive order, and rows without a
 group follow last under `no group`; inside a header, rows keep the order above
 and indent one level, with everything they open.
 A PR row with a worktree carries a pin control, as a chat in WhatsApp can be
-pinned; a landed or postponed PR has none. The control of an unpinned row
-shows only while the pointer is on the row; a pinned row always shows it. A
+pinned; a landed or postponed PR has none. The control is dim on an unpinned
+row and bright on a pinned row. A
 click pins or unpins the row and never toggles it. At most 3 rows are pinned:
 a fourth pin is refused with a message. Pins are kept in the extension's
 global state on this machine. A pinned PR leaves its group and comes first,

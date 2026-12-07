@@ -1361,8 +1361,7 @@ function getHtml(nonce) {
   .claude { color: var(--vscode-charts-orange, #d18616); margin-left: 8px; flex: none; opacity: .75; }
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
   .claude:hover, .case:hover, .pin:hover { opacity: 1; }
-  .pin { color: var(--vscode-icon-foreground); margin-left: 8px; display: none; align-items: center; flex: none; opacity: .4; }
-  .row:hover .pin, .pin.pin-on { display: inline-flex; /* an unpinned row shows it only under the pointer */ }
+  .pin { color: var(--vscode-icon-foreground); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .35; }
   .pin.pin-on { opacity: .9; }
   .term { margin-left: 8px; flex: none; padding: 0 3px; border-radius: 3px; opacity: .8; }
   .fable { color: var(--vscode-charts-purple, #b180d7); flex: none; margin-left: 4px; vertical-align: -1px; }
@@ -1750,7 +1749,7 @@ function render() {
       + '<rect x="1.5" y="4.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '<path d="M5.5 4.5v-1.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '</svg></span>' : '';
-    // A live PR pins or unpins with its pin control; a pinned row always shows it.
+    // A live PR pins or unpins with its pin control, dim until the row is pinned.
     const pinHtml = r.pr && !isLanded(r) && !r.postponed ? '<span class="pin' + (pinTime(r) ? ' pin-on' : '')
       + '" data-pin="' + esc(r.repoPath) + '" title="' + (pinTime(r) ? 'Unpin' : 'Pin to the top') + '">'
       + '<svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="Pin"><g transform="rotate(45 8 8)">'

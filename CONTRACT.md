@@ -443,8 +443,10 @@ seconds ago, and read the panes first otherwise. A key that follows within 1
 second, before VS Code reports the terminal that the last key showed,
 continues from that terminal.
 
-Ctrl+Alt+N (Cmd+Alt+N on a Mac) runs `New Claude Session` in any part of the
-window. It starts `claude` as [Claude per PR](#claude-per-pr) does, without
+Ctrl+Shift+N (Cmd+Shift+N on a Mac) runs `New Claude Session` in any part of the
+window, in place of the VS Code key for a new window. Ctrl+Alt+N is not used:
+on Windows, Ctrl+Alt is AltGr, and the layout United States-International
+types ñ with AltGr+N, so VS Code never sees the key. It starts `claude` as [Claude per PR](#claude-per-pr) does, without
 `MINION_HQ_CLAUDE_PR`, in the first workspace folder (else the home folder),
 and focuses the terminal. Without the `claude` CLI it shows an error and opens
 no terminal. In a terminal, the key runs the command only when

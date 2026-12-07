@@ -216,7 +216,7 @@ test('the manifest has no Terminals view, keeps the cycling keys, the new-sessio
   assert.deepEqual(manifest.keybindings.map((k) => [k.key, k.command, k.when]), [
     ['ctrl+pagedown', 'scmDiffStats.terminal.focusNext', 'terminalFocus && !terminalEditorFocus'],
     ['ctrl+pageup', 'scmDiffStats.terminal.focusPrevious', 'terminalFocus && !terminalEditorFocus'],
-    ['ctrl+alt+n', 'scmDiffStats.claude.new', undefined],
+    ['ctrl+shift+n', 'scmDiffStats.claude.new', undefined],
     ['shift+enter', 'workbench.action.terminal.sendSequence', 'terminalFocus'],
   ]);
   assert.deepEqual(manifest.keybindings[3].args, { text: '\u001b\r' }, 'Shift+Enter sends the bytes of Alt+Enter');

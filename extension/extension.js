@@ -2335,7 +2335,7 @@ function claudeTerminal(cwd, args, env) {
   return vscode.window.createTerminal({ cwd, ...(env && { env }), shellPath: '/bin/bash', shellArgs: ['-ic', line] });
 }
 
-// New Claude Session (Ctrl+Alt+N): a new claude in the window's first folder,
+// New Claude Session (Ctrl+Shift+N): a new claude in the window's first folder,
 // with no PR, so its first prompt decides the PR.
 function newClaudeSession() {
   if (!agentExecutable('claude')) {

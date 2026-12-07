@@ -7,6 +7,10 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+// activate() claims the restore of the host in HOME. With the real HOME, a
+// window that starts during a deploy would leave its restore to this test.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-open-home-'));
+test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
 class Uri {
   constructor(parts) { Object.assign(this, { scheme: 'file', query: '' }, parts); }
@@ -75,12 +79,14 @@ function harness(childProcess = cp) {
     extensions: { getExtension: () => undefined },
   };
   const context = {
-    module: { exports: {} }, process, Buffer, setTimeout, clearTimeout,
+    module: { exports: {} }, Buffer, setTimeout, clearTimeout,
+    process: Object.assign(Object.create(process), { env: { ...process.env, HOME: home } }),
     setInterval: () => 0, clearInterval() {},
     require: (name) => name === 'vscode' ? vscode : name === 'child_process' ? childProcess : require(name),
   };
   vm.runInNewContext(source, context);
   context.module.exports.activate({ subscriptions: [], workspaceState: { get: (key, value) => value, update: async () => {} } });
+  assert.ok(fs.existsSync(path.join(home, '.local', 'state', 'minion-hq', 'claude-sessions.json.lock')), 'the restore claim stays in the test HOME');
   async function read(uri) {
     if (uri.scheme === 'file') return fs.readFileSync(uri.fsPath);
     if (fileSystems.has(uri.scheme)) return fileSystems.get(uri.scheme).readFile(uri);

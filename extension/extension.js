@@ -1360,7 +1360,10 @@ function getHtml(nonce) {
   @keyframes agentpulse { 50% { opacity: .4; } }
   .claude { color: var(--vscode-charts-orange, #d18616); margin-left: 8px; flex: none; opacity: .75; }
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
-  .claude:hover, .case:hover { opacity: 1; }
+  .claude:hover, .case:hover, .pin:hover { opacity: 1; }
+  .pin { color: var(--vscode-icon-foreground); margin-left: 8px; display: none; align-items: center; flex: none; opacity: .4; }
+  .row:hover .pin, .pin.pin-on { display: inline-flex; /* an unpinned row shows it only under the pointer */ }
+  .pin.pin-on { opacity: .9; }
   .term { margin-left: 8px; flex: none; padding: 0 3px; border-radius: 3px; opacity: .8; }
   .fable { color: var(--vscode-charts-purple, #b180d7); flex: none; margin-left: 4px; vertical-align: -1px; }
   .term .fable { margin-left: 1px; }
@@ -1406,6 +1409,7 @@ let repos = [];
 let loading = true;
 let agents = {};
 let terminals = [];
+let pins = {}; // the time of each pin, by repository path
 let sentOrder = null;
 let shownHtml = null;
 const commitFiles = {};
@@ -1619,19 +1623,23 @@ function groupedFiles(depth, repoPath, list, files, fileHtml) {
 }
 
 // Once any row has a group, rows sit under one header per group in name order.
-// Kylie stays first without a header; rows without a group follow under "no group".
+// Pinned PRs lead under their own header, the newest pin first; Kylie follows
+// without a header; rows without a group follow under "no group".
 // Postponed PRs follow under one header that starts collapsed, landed PRs last.
+const PINNED = '~pinned';
 const POSTPONED = '~postponed';
 const LANDED = '~landed';
+const HEADER_NAMES = { [PINNED]: 'pinned', [POSTPONED]: 'postponed', [LANDED]: 'landed' };
 const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
 function groupKey(r) {
   if (r.name.toLowerCase() === 'kylie') return null;
-  return isLanded(r) ? LANDED : r.postponed ? POSTPONED : r.group || '';
+  return isLanded(r) ? LANDED : r.postponed ? POSTPONED : r.pr && pins[r.repoPath] ? PINNED : r.group || '';
 }
+const pinTime = (r) => (groupKey(r) === PINNED ? pins[r.repoPath] : 0);
 
 function groupRank(r) {
   const key = groupKey(r);
-  return key === null ? '0' : key === LANDED ? '4' : key === POSTPONED ? '3' : key ? '1' + key.toLowerCase() : '2';
+  return key === PINNED ? '0' : key === null ? '1' : key === LANDED ? '5' : key === POSTPONED ? '4' : key ? '2' + key.toLowerCase() : '3';
 }
 
 // A refresh publishes each row as its scan ends, several times a second. Only
@@ -1676,19 +1684,22 @@ function render() {
   }
   // A landed PR without a worktree stays only while a terminal belongs to it.
   const rows = repos.filter((r) => !r.landed || terminals.some((t) => t.repoPath === r.repoPath));
-  const grouped = rows.some((r) => r.group || r.postponed || isLanded(r));
-  const shown = grouped ? [...rows].sort((a, b) => groupRank(a).localeCompare(groupRank(b))) : rows;
+  const grouped = rows.some((r) => r.group || r.postponed || isLanded(r) || pinTime(r));
+  const shown = grouped ? [...rows].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : rows;
+  const pinned = shown.filter((r) => pinTime(r));
   let h = '';
-  // Terminals without a PR row come first under their own header.
+  // Terminals without a PR row follow the pinned rows under their own header.
   const rowPaths = new Set(rows.map((r) => r.repoPath));
   const loose = terminals.filter((t) => !t.repoPath || !rowPaths.has(t.repoPath));
+  let looseHtml = '';
   if (loose.length) {
     const tc = isCollapsed('p|~terminals', false);
-    h += row(0, { grp: true, twist: tc, name: 'terminals (' + loose.length + ')', act: 't|p|~terminals|0' });
-    if (!tc) for (const t of loose) h += row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
+    looseHtml += row(0, { grp: true, twist: tc, name: 'terminals (' + loose.length + ')', act: 't|p|~terminals|0' });
+    if (!tc) for (const t of loose) looseHtml += row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
   }
   // Ctrl+PageDown and Ctrl+PageUp follow the terminals in the order of the rows.
-  const order = [...loose, ...shown.flatMap((r) => terminals.filter((t) => t.repoPath === r.repoPath))].map((t) => t.key);
+  const termsOf = (list) => list.flatMap((r) => terminals.filter((t) => t.repoPath === r.repoPath));
+  const order = [...termsOf(pinned), ...loose, ...termsOf(shown.slice(pinned.length))].map((t) => t.key);
   if (JSON.stringify(order) !== sentOrder) {
     sentOrder = JSON.stringify(order);
     vscode.postMessage({ type: 'terminalOrder', keys: order });
@@ -1696,12 +1707,16 @@ function render() {
   let header = null;
   for (const r of shown) {
     const key = grouped ? groupKey(r) : null;
+    if (key !== PINNED && looseHtml) {
+      h += looseHtml;
+      looseHtml = '';
+    }
     const shut = key === POSTPONED ? 1 : 0;
     if (key !== null && key !== header) {
       header = key;
       const members = shown.filter((o) => groupKey(o) === key).length;
       h += row(0, { grp: true, twist: isCollapsed('p|' + key, !!shut),
-        name: esc(shut ? 'postponed' : key === LANDED ? 'landed' : key || 'no group') + ' (' + members + ')',
+        name: esc(HEADER_NAMES[key] || key || 'no group') + ' (' + members + ')',
         act: 't|p|' + key + '|' + shut });
     }
     if (key !== null && isCollapsed('p|' + key, !!shut)) continue;
@@ -1735,6 +1750,11 @@ function render() {
       + '<rect x="1.5" y="4.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '<path d="M5.5 4.5v-1.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '</svg></span>' : '';
+    // A live PR pins or unpins with its pin control; a pinned row always shows it.
+    const pinHtml = r.pr && !isLanded(r) && !r.postponed ? '<span class="pin' + (pinTime(r) ? ' pin-on' : '')
+      + '" data-pin="' + esc(r.repoPath) + '" title="' + (pinTime(r) ? 'Unpin' : 'Pin to the top') + '">'
+      + '<svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="Pin"><g transform="rotate(45 8 8)">'
+      + '<path d="M5 1.5h6V3h-1v4.5l2.5 2V11h-9V9.5L6 7.5V3H5zM7.4 11h1.2v4.5H7.4z" fill="currentColor"/></g></svg></span>' : '';
     // A PR worktree's branch only ever repeats its folder name, so the row shows
     // the CI label instead — the same text the sessions working here are titled
     // with, collapsed or not. Everything else keeps naming its branch.
@@ -1752,7 +1772,7 @@ function render() {
     }
     const prName = r.pr && /^pr-\\d+$/.test(r.name) ? PR_PREFIX + esc(r.name.slice(3)) : esc(r.name);
     h += row(d, { hdr: true, twist: rc, name: prName, tag: behindHtml + prTag(r.pr, r.ci, r.repoPath), dim: repoDim,
-      btns: termHtml + claudeHtml + caseHtml + agentHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
+      btns: termHtml + claudeHtml + caseHtml + agentHtml + pinHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
       cls: own.some((t) => t.active) ? 'term-on' : '' });
     if (rc) continue;
 
@@ -1821,6 +1841,7 @@ function render() {
       }
     }
   }
+  h += looseHtml; // every row is pinned
   show(root, h);
 }
 
@@ -1862,6 +1883,11 @@ document.addEventListener('click', (ev) => {
   const term = ev.target.closest('.term');
   if (term) {
     vscode.postMessage({ type: 'terminal', key: term.dataset.term });
+    return;
+  }
+  const pin = ev.target.closest('.pin');
+  if (pin) {
+    vscode.postMessage({ type: 'pin', repoPath: pin.dataset.pin });
     return;
   }
   const el = ev.target.closest('.row');
@@ -1909,6 +1935,7 @@ window.addEventListener('message', (ev) => {
     loading = !!m.loading;
     agents = m.agents || {};
     terminals = m.terminals || [];
+    pins = m.pins || {};
     repos = m.repos;
     openActiveRow();
     render();
@@ -2758,6 +2785,9 @@ function compareRepoPaths(a, b) {
     || a.localeCompare(b);
 }
 
+const PINS_KEY = 'minionHq.pins';
+const MAX_PINS = 3; // WhatsApp's limit of pinned chats
+
 class StatsViewProvider {
   constructor() {
     this.view = null;
@@ -2768,6 +2798,7 @@ class StatsViewProvider {
     this.fileStats = new Map();
     this.agents = {};
     this.terminalList = null; // gives each terminal its key, label and folder
+    this.store = null; // the extension's global state, which keeps the pins
     this.terminalsSent = null;
     this.terminalTimer = null;
     this.refreshPromise = null;
@@ -2915,6 +2946,31 @@ class StatsViewProvider {
     return had || landed.size > 0;
   }
 
+  // The pin time of each PR that has a worktree and is not postponed, by its
+  // path: a landed, removed or postponed PR loses its pin.
+  pins() {
+    const all = (this.store && this.store.get(PINS_KEY)) || {};
+    return Object.fromEntries(Object.entries(all).filter(([repoPath]) => {
+      const r = this.data.get(repoPath);
+      return this.repos.includes(repoPath) && (!r || (r.pr && !r.postponed));
+    }));
+  }
+
+  // A pin keeps a PR row at the top, as a pinned chat in WhatsApp; at most
+  // MAX_PINS rows are pinned at the same time.
+  async togglePin(repoPath) {
+    const r = this.data.get(repoPath);
+    if (!this.store || !r || !r.pr || r.postponed) return;
+    const pins = this.pins();
+    if (pins[repoPath]) delete pins[repoPath];
+    else if (Object.keys(pins).length >= MAX_PINS) {
+      vscode.window.showInformationMessage(`You can pin only ${MAX_PINS} sessions. Unpin one first.`);
+      return;
+    } else pins[repoPath] = Date.now();
+    await this.store.update(PINS_KEY, pins);
+    this.push();
+  }
+
   // A row of the view: a repository, or a landed PR without a worktree.
   row(repoPath) {
     return this.data.get(repoPath) || this.landed.get(repoPath);
@@ -2927,7 +2983,7 @@ class StatsViewProvider {
     this.terminalsSent = JSON.stringify(terminals);
     this.view.webview.postMessage({
       type: 'data', repos, loading: this.loading,
-      agents: this.agents, terminals,
+      agents: this.agents, terminals, pins: this.pins(),
     });
   }
 
@@ -3005,6 +3061,8 @@ class StatsViewProvider {
         log('claude: ' + repo.name + ': ' + error.message);
         vscode.window.showErrorMessage(`Could not open Claude for ${repo.name}: ${error.message}`);
       }
+    } else if (m.type === 'pin') {
+      await this.togglePin(m.repoPath);
     } else if (m.type === 'case') {
       const repo = this.row(m.repoPath);
       if (!repo || !repo.pr || !repo.pr.caseNumber) return;
@@ -3308,6 +3366,7 @@ function activate(context) {
   const terminalList = new TerminalList();
   const provider = new StatsViewProvider();
   provider.terminalList = terminalList;
+  provider.store = context.globalState;
   context.subscriptions.push(...terminalList.commands(),
     vscode.window.onDidOpenTerminal(() => provider.pushTerminals()),
     vscode.window.onDidCloseTerminal((t) => { terminalList.closed(t); provider.pushTerminals(); }),

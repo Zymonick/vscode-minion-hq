@@ -17,14 +17,23 @@ Kylie appears under one header for each group, with the group name and its row
 count. Headers follow group names in case-insensitive order, and rows without a
 group follow last under `no group`; inside a header, rows keep the order above
 and indent one level, with everything they open.
+A PR row with a worktree carries a pin control, as a chat in WhatsApp can be
+pinned; a landed or postponed PR has none. The control of an unpinned row
+shows only while the pointer is on the row; a pinned row always shows it. A
+click pins or unpins the row and never toggles it. At most 3 rows are pinned:
+a fourth pin is refused with a message. Pins are kept in the extension's
+global state on this machine. A pinned PR leaves its group and comes first,
+before the terminals without a PR row and before Kylie, under one open
+`pinned` header with its row count; the newest pin comes first. A PR loses
+its pin when it lands, is removed or is postponed.
 A PR that `ci postpone` marks with `.ci/pr-N.postponed` leaves its group and
 follows last, after `no group`, under one `postponed` header with its row
 count. That header starts collapsed until the user opens it.
 A PR whose squash commit is on `master` leaves its group and follows last,
 after `postponed`, under one open `landed` header with its row count.
 A click on a header collapses or opens its rows. Collapse All and Expand All
-leave the headers as they are. Without any group, postponed or landed PR, no
-header appears.
+leave the headers as they are. Without any group, pinned, postponed or landed
+PR, no header appears.
 
 ## Loading
 
@@ -393,7 +402,7 @@ While a terminal of the PR runs Claude, its mark
 replaces the PR row's Claude control. A terminal runs Claude when the Claude
 control opened it, when it shows a claude tmux session, or when its label
 starts with `Claude` or with Claude's title glyph: `✳`, `◐`–`◓` or a Braille
-spinner. Other terminals come first, in opening order, under a
+spinner. Other terminals come first after the pinned rows, in opening order, under a
 collapsible `terminals (N)` group, each in a row with its label. A click on a
 mark or a terminal row shows the terminal and gives it focus. The active
 terminal's mark has an outline, and its PR row or terminal row is highlighted.

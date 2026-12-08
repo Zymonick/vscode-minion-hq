@@ -108,7 +108,9 @@ A landed PR, with or without its worktree, shows `[deployed]` in place of
 is the last `Code updated to <sha>` line of prd's `deploy.log` that a
 `Deployment succeeded.` line of the same `./deploy.sh` run follows. The scan
 reads the last 60 lines with `ssh kylie-logs 'tail deploy.log 60'`, at most
-once a minute and only while a landed row is not known as deployed. A failed
+every 14 s and only while a landed row is not known as deployed, so each 15 s
+poll of the rows reads it once and a successful deployment shows within about
+17 s. A failed
 read, or a read without such a run, keeps the last known commit. The deployed
 row stays under the `landed` header.
 

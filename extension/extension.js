@@ -462,9 +462,11 @@ async function squashSerials(repoPath, sha, cache) {
 // commit. prd's deploy.log names that commit: the last ./deploy.sh run whose
 // "Code updated to <sha>" line is followed by "Deployment succeeded.". The
 // observer's read-only kylie-logs shell serves the log. Only a landed row that
-// is not known as deployed asks, at most once a minute. Deployments only move
-// forward, so a read without a success keeps the last known commit.
-const DEPLOY_READ_MS = 60000;
+// is not known as deployed asks, at most every 14 s: a little less than the
+// 15 s row poll, so each poll reads once and a deploy shows within about 17 s.
+// Deployments only move forward, so a read without a success keeps the last
+// known commit.
+const DEPLOY_READ_MS = 14000;
 const deployedCache = { sha: null, serials: new Map() };
 let deployRead = { at: -Infinity, short: null, pending: null };
 

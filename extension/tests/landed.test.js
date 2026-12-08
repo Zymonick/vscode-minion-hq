@@ -177,7 +177,7 @@ test('a landed PR shows deployed once prd runs a commit that contains its squash
   f.deployLog.text = run(f.git('rev-parse', '--short=8', 'HEAD~1'), 'Deployment succeeded.');
   assert.equal(await status(), 'landed', 'prd runs the commit before the land');
   assert.equal(await status(), 'landed');
-  assert.equal(f.deployLog.reads, 1, 'prd is read at most once a minute');
+  assert.equal(f.deployLog.reads, 1, 'prd is read at most every 14 s');
 
   f.deployLog.text = null;
   f.expireDeployRead();

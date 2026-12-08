@@ -47,6 +47,11 @@ after `postponed`, under one open `landed` header with its row count.
 A click on a header collapses or opens its rows. Collapse All and Expand All
 leave the headers as they are. Without any group, pinned, postponed or landed
 PR, no header appears.
+A title button switches the rows between their groups and their PR order.
+Sorted by PR, the rows that a group header would hold follow Kylie without a
+header, in the order above; the pinned, postponed and landed headers stay.
+The button shows the other order: Sort by PR Number or Group by App. The
+choice is kept in the extension's global state on this machine.
 
 ## Loading
 

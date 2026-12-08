@@ -209,6 +209,27 @@ test('postponed PRs follow last under one header that starts collapsed', () => {
   assert.deepEqual(names(), ['kylie', 'no group (1)', 'pr-7', 'postponed (1)', 'pr-3']);
 });
 
+test('sorted by PR, rows follow Kylie in PR order without group headers; postponed PRs keep their header', () => {
+  const v = view();
+  const rows = ['/kylie', '/pr-3', '/pr-5', '/pr-7', '/pr-9', '/minion-x'].map((p) => ({ ...repo(p), name: p.slice(1) }));
+  rows[1].group = 'wawiData';
+  rows[3].group = 'invoice';
+  rows[4].postponed = true;
+  rows[5].group = 'minion';
+  v.send({ type: 'data', repos: rows, byPr: true });
+  v.provider.setExpansion('collapse');
+  const names = () => [...v.root.innerHTML.matchAll(/<span class="name">([^<]*)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(names(), ['kylie', 'pr-3', 'pr-5', 'pr-7', 'minion-x', 'postponed (1)']);
+  assert.match(v.root.innerHTML, /--depth:0" data-act="t\|r\|\/pr-7\|0"/);
+
+  v.send({ type: 'data', repos: rows, byPr: false });
+  assert.deepEqual(names(), ['kylie', 'invoice (1)', 'pr-7', 'minion (1)', 'minion-x',
+    'wawiData (1)', 'pr-3', 'no group (1)', 'pr-5', 'postponed (1)']);
+
+  v.send({ type: 'data', repos: rows.filter((r) => !r.postponed), byPr: true });
+  assert.doesNotMatch(v.root.innerHTML, /data-act="t\|p\|/);
+});
+
 test('a narrow row truncates markers before the worktree label and keeps names, controls and numbers', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
   const { getHtml } = vm.runInNewContext(source + '\n({ getHtml });', {

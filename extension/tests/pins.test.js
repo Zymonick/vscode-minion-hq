@@ -39,7 +39,7 @@ function host() {
     return terminal;
   };
   const record = (ids) => writeRestoreRecord(ids.map((id) => ({ id, cwd: home })));
-  return { provider, stored, infos, session, record, vscode, pins: () => plain(sent.at(-1).pins) };
+  return { provider, stored, infos, session, record, vscode, sent, pins: () => plain(sent.at(-1).pins) };
 }
 
 test('a click pins or unpins a PR row; any number of rows can be pinned', async () => {
@@ -221,4 +221,18 @@ test('a postponed PR shows no pin and keeps its place; a landed PR shows a pin a
   v.send({ type: 'data', pins: { '/w/pr-5': 200 }, repos });
   assert.deepEqual(names(v.root.innerHTML), ['pinned (1)', 'pr-5', 'kylie', 'no group (1)', 'pr-7', 'postponed (1)', 'landed (1)', 'pr-6']);
   assert.match(v.root.innerHTML, /<span class="pin pin-on" data-pin="\/w\/pr-5" title="Unpin">/);
+});
+
+test('the title button keeps the PR order in the global state and sends it with the rows', async () => {
+  const h = host();
+  const contexts = [];
+  h.vscode.commands = { executeCommand: (...args) => contexts.push(args) };
+  h.provider.push();
+  assert.equal(h.sent.at(-1).byPr, false);
+  await h.provider.sortByPr(true);
+  assert.equal(h.stored['minionHq.byPr'], true);
+  assert.equal(h.sent.at(-1).byPr, true);
+  await h.provider.sortByPr(false);
+  assert.equal(h.sent.at(-1).byPr, false);
+  assert.deepEqual(plain(contexts), [['setContext', 'scmDiffStats.byPr', true], ['setContext', 'scmDiffStats.byPr', false]]);
 });

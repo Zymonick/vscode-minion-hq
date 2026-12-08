@@ -1409,6 +1409,7 @@ let loading = true;
 let agents = {};
 let terminals = [];
 let pins = {}; // the time of each pin, by repository path or session pin key
+let byPr = false; // rows follow their PR number in place of their group
 let sentOrder = null;
 let shownHtml = null;
 const commitFiles = {};
@@ -1625,6 +1626,7 @@ function groupedFiles(depth, repoPath, list, files, fileHtml) {
 // Pinned PRs lead under their own header, the newest pin first; Kylie follows
 // without a header; rows without a group follow under "no group".
 // Postponed PRs follow under one header that starts collapsed, landed PRs last.
+// Sorted by PR, the other rows follow Kylie without a header in PR order.
 const PINNED = '~pinned';
 const POSTPONED = '~postponed';
 const LANDED = '~landed';
@@ -1633,7 +1635,7 @@ const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
 function groupKey(r) {
   if (r.term) return PINNED;
   if (r.name.toLowerCase() === 'kylie') return null;
-  return r.pr && pins[r.repoPath] ? PINNED : isLanded(r) ? LANDED : r.postponed ? POSTPONED : r.group || '';
+  return r.pr && pins[r.repoPath] ? PINNED : isLanded(r) ? LANDED : r.postponed ? POSTPONED : byPr ? null : r.group || '';
 }
 const pinTime = (r) => (groupKey(r) === PINNED ? pins[r.repoPath] : 0);
 
@@ -1691,7 +1693,7 @@ function render() {
   const pinnedTerms = [], loose = [];
   for (const t of terminals) if (!t.repoPath || !rowPaths.has(t.repoPath)) (pins[t.pin] ? pinnedTerms : loose).push(t);
   const all = [...rows, ...pinnedTerms.map((t) => ({ term: t, repoPath: t.pin }))];
-  const grouped = all.some((r) => r.group || r.postponed || isLanded(r) || pinTime(r));
+  const grouped = all.some((r) => (r.group && !byPr) || r.postponed || isLanded(r) || pinTime(r));
   const shown = grouped ? [...all].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : all;
   const pinned = shown.filter((r) => pinTime(r));
   let h = '';
@@ -1949,6 +1951,7 @@ window.addEventListener('message', (ev) => {
     agents = m.agents || {};
     terminals = m.terminals || [];
     pins = m.pins || {};
+    byPr = !!m.byPr;
     repos = m.repos;
     openActiveRow();
     render();
@@ -2821,6 +2824,7 @@ function compareRepoPaths(a, b) {
 }
 
 const PINS_KEY = 'minionHq.pins';
+const BY_PR_KEY = 'minionHq.byPr'; // the rows follow their PR number in place of their group
 const SESSION_PIN = 'session:'; // a Claude session's pin key, before its id
 const pinnedSession = (key) => key.startsWith(SESSION_PIN) && key.slice(SESSION_PIN.length);
 
@@ -3000,6 +3004,18 @@ class StatsViewProvider {
     }));
   }
 
+  byPr() {
+    return !!(this.store && this.store.get(BY_PR_KEY));
+  }
+
+  // The title button switches the rows between their groups and their PR
+  // order; the choice stays in the global state on this machine.
+  async sortByPr(on) {
+    if (this.store) await this.store.update(BY_PR_KEY, on);
+    vscode.commands.executeCommand('setContext', 'scmDiffStats.byPr', on);
+    this.push();
+  }
+
   // A pin keeps a PR row, or a Claude session that a terminal of the window
   // shows, at the top, as a pinned chat in WhatsApp; any number of rows can
   // be pinned.
@@ -3053,7 +3069,7 @@ class StatsViewProvider {
     this.terminalsSent = JSON.stringify(terminals);
     this.view.webview.postMessage({
       type: 'data', repos, loading: this.loading,
-      agents: this.agents, terminals, pins: this.pins(),
+      agents: this.agents, terminals, pins: this.pins(), byPr: this.byPr(),
     });
   }
 
@@ -3450,6 +3466,9 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', newClaudeSession));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.collapseAll', () => provider.setExpansion('collapse')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.expandAll', () => provider.setExpansion('expand')));
+  vscode.commands.executeCommand('setContext', 'scmDiffStats.byPr', provider.byPr());
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.sortByPr', () => provider.sortByPr(true)));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.sortByGroup', () => provider.sortByPr(false)));
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider(EMPTY_SCHEME, {
       provideTextDocumentContent: () => '',

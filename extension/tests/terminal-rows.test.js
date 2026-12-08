@@ -71,6 +71,10 @@ test('a terminal belongs to the PR row whose control opened it, whose number its
   assert.equal(f.terminalPr(bash, { label: 'bash', cwd: '/w/pr-70/docs' }, prs), '/w/pr-70');
   assert.equal(f.terminalPr(bash, { label: 'bash', cwd: '/w/pr-7' }, prs), '/w/pr-7');
   assert.equal(f.terminalPr(bash, { label: 'bash', cwd: '/w/kylie' }, prs), null, 'a row without a PR gets no terminal');
+  for (const name of ['bash local', 'bash prd']) {
+    assert.equal(f.terminalPr(f.terminal(name), { label: '✳ pr-7 ci [wip] three words', cwd: '/w/pr-7' }, prs), null,
+      name + ' stays a terminal row, also in a worktree or with Claude in it');
+  }
 
   f.provider.onMessage({ type: 'terminal', key: keys[1] });
   f.provider.onMessage({ type: 'terminal', key: 'gone' });

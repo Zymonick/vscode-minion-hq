@@ -3440,8 +3440,10 @@ function runsClaude(terminal, look) {
 
 // The PR row of a terminal: the PR whose Claude control opened it,
 // whose number its label starts with, as scripts/rename-session titles a PR's
-// session, or in whose worktree it runs.
+// session, or in whose worktree it runs. The window's shells have none, so they
+// stay in the terminal rows.
 function terminalPr(terminal, look, prs) {
+  if (SHELL_TERMINALS.some((s) => s.name === terminal.name)) return null;
   const env = (terminal.creationOptions && terminal.creationOptions.env) || {};
   const opened = env.MINION_HQ_CLAUDE_PR;
   if (opened && prs.some((r) => r.repoPath === opened)) return opened;

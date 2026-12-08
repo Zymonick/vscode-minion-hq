@@ -415,7 +415,9 @@ extension created with `hideFromUser`, such as the `install` terminal in which
 Remote-SSH holds the window's SSH connection on the laptop. A terminal belongs to a PR row when
 that row's Claude control opened it, when its label starts with the
 PR number, such as `✳ pr-7 …` or `Claude pr-7`, or when its folder is in the
-PR worktree, also after `ci land` deleted it. A PR row shows a mark for each of its terminals before the Claude
+PR worktree, also after `ci land` deleted it. The shells `bash local` and
+`bash prd` never belong to a PR row, also with Claude in them or in a PR
+worktree. A PR row shows a mark for each of its terminals before the Claude
 control: the first symbol of the label, such as `✳` or `◐`, or `›_`; the
 tooltip holds the label. When the last reply of a terminal's Claude session
 came from a Fable model, a small purple book follows its mark and its label

@@ -2836,6 +2836,7 @@ class StatsViewProvider {
     this.terminalList = null; // gives each terminal its key, label and folder
     this.store = null; // the extension's global state, which keeps the pins
     this.terminalsSent = null;
+    this.terminalRows = new Map(); // the PR row of each terminal at the last push, by terminal key
     this.terminalTimer = null;
     this.refreshPromise = null;
     this.refreshPending = false;
@@ -3013,18 +3014,28 @@ class StatsViewProvider {
     this.push();
   }
 
-  // A pinned Claude session whose terminal joins a PR row, as when the
-  // session opens a PR, hands its pin time to that row, which stays pinned in
-  // the same place; a postponed PR takes no pin. True when a pin moved.
-  passSessionPins(terminals) {
+  // A pin follows the Claude session of a terminal. A landed row without a
+  // worktree goes when its last terminal leaves it, as when the session opens
+  // its next PR; its pin passes to that terminal's session. A pinned session
+  // whose terminal joins a PR row hands its pin to that row, which stays pinned
+  // in the same place; a postponed PR takes no pin. True when a pin moved.
+  passPins(terminals) {
     const all = (this.store && this.store.get(PINS_KEY)) || {};
-    const moves = terminals.filter((t) => t.pin && all[t.pin] && t.repoPath && !this.row(t.repoPath)?.postponed);
-    if (!moves.length) return false;
-    const pins = { ...all };
-    for (const t of moves) {
-      pins[t.repoPath] = pins[t.repoPath] || pins[t.pin];
-      delete pins[t.pin];
+    const pins = { ...all }, shown = new Set(terminals.map((t) => t.repoPath));
+    for (const t of terminals) {
+      if (!t.pin) continue;
+      const left = this.terminalRows.get(t.key);
+      if (left && pins[left] && !shown.has(left) && !this.repos.includes(left)) {
+        pins[t.pin] = pins[t.pin] || pins[left];
+        delete pins[left];
+      }
+      if (pins[t.pin] && t.repoPath && !this.row(t.repoPath)?.postponed) {
+        pins[t.repoPath] = pins[t.repoPath] || pins[t.pin];
+        delete pins[t.pin];
+      }
     }
+    this.terminalRows = new Map(terminals.map((t) => [t.key, t.repoPath]));
+    if (JSON.stringify(pins) === JSON.stringify(all)) return false;
     this.store.update(PINS_KEY, pins);
     return true;
   }
@@ -3038,7 +3049,7 @@ class StatsViewProvider {
     if (!this.view) return;
     const repos = [...this.repos.filter((r) => this.data.has(r)).map((r) => this.data.get(r)), ...this.landed.values()];
     const terminals = this.terminals();
-    this.passSessionPins(terminals);
+    this.passPins(terminals);
     this.terminalsSent = JSON.stringify(terminals);
     this.view.webview.postMessage({
       type: 'data', repos, loading: this.loading,
@@ -3064,7 +3075,7 @@ class StatsViewProvider {
   pushTerminals() {
     if (!this.view) return;
     const terminals = this.terminals();
-    if (this.passSessionPins(terminals)) return this.push();
+    if (this.passPins(terminals)) return this.push();
     const sent = JSON.stringify(terminals);
     if (sent === this.terminalsSent) return;
     this.terminalsSent = sent;

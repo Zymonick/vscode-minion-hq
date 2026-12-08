@@ -35,7 +35,10 @@ host's record of Claude sessions (see Claude session restore) holds it, also
 across a window restart, and loses it when it leaves the record. When the
 terminal of a pinned session joins a PR row, as when the session opens a PR,
 the PR row takes the session's pin with its pin time and keeps its place; a
-postponed PR takes no pin, and the session keeps it.
+postponed PR takes no pin, and the session keeps it. When the last terminal of
+a pinned landed row without a worktree leaves it, as when its session opens
+its next PR, that terminal's session takes the pin with its pin time, and so
+does the next PR row that the terminal joins.
 A PR that `ci postpone` marks with `.ci/pr-N.postponed` leaves its group and
 follows last, after `no group`, under one `postponed` header with its row
 count. That header starts collapsed until the user opens it.

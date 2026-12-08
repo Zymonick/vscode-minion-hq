@@ -124,6 +124,28 @@ test('a pinned Claude session that opens a PR hands its pin time to the PR row; 
   assert.deepEqual(Object.keys(h.pins()), ['/w/pr-3', 'session:s2']);
 });
 
+test('a session that leaves its pinned landed PR for its next PR takes the pin along, also before the new row shows', async () => {
+  const h = host();
+  h.provider.terminalList = { track: (t) => t.key, look: (t) => ({ label: t.label }) };
+  h.record(['s1', 's2']);
+  for (const n of [1, 2]) h.provider.landed.set('/w/pr-' + n, { repoPath: '/w/pr-' + n, name: 'pr-' + n, postponed: false, pr: { serial: n, status: 'landed' } });
+  const ideas = Object.assign(h.session('s1'), { key: '1', label: '✳ pr-1 [landed] Ideas' });
+  const mail = Object.assign(h.session('s2'), { key: '2', label: '✳ pr-2 [landed] Mail' });
+  h.vscode.window.terminals.push({ key: '3', label: 'pr-2 shell' }); // a second terminal keeps the landed row
+  for (const key of ['/w/pr-1', '/w/pr-2', '/w/pr-3']) await h.provider.onMessage({ type: 'pin', key });
+  const times = { ...h.stored['minionHq.pins'] };
+  ideas.label = '✳ pr-12 Ideas'; // `ci new` made pr-12, which the scan has not read yet
+  h.provider.pushTerminals();
+  assert.deepEqual(h.pins(), { '/w/pr-2': times['/w/pr-2'], '/w/pr-3': times['/w/pr-3'], 'session:s1': times['/w/pr-1'] });
+  h.provider.repos.push('/w/pr-12');
+  h.provider.data.set('/w/pr-12', { repoPath: '/w/pr-12', name: 'pr-12', pr: { serial: 12, status: 'wip' } });
+  h.provider.push();
+  assert.deepEqual(h.pins(), { '/w/pr-2': times['/w/pr-2'], '/w/pr-3': times['/w/pr-3'], '/w/pr-12': times['/w/pr-1'] });
+  mail.label = '✳ pr-9 Mail';
+  h.provider.pushTerminals();
+  assert.deepEqual(Object.keys(h.stored['minionHq.pins']), ['/w/pr-2', '/w/pr-3', '/w/pr-12']);
+});
+
 function view() {
   const { getHtml } = vm.runInNewContext(source + '\n({ getHtml });', {
     module: { exports: {} }, process, Buffer,

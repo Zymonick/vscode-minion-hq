@@ -310,8 +310,12 @@ changes do not open duplicate terminals:
   new terminal of the PR.
 - Without a session, `claude` starts in the PR worktree with a briefing
   prompt: read `docs/PR_N/handoff.md` (else `spec_short.md` and `prompts.md`)
-  and the PR's `scripts/ci status`, report what the PR changes, its state and
-  the next decision or action for Simon, and change nothing yet. A click thus
+  and the PR's `scripts/ci status`. When the PR is blocked, the status names
+  `Agent` as the owner of the blocker and no `ci postland` or `ci audit` job
+  works in it, the session brings the PR to ready to land and asks Simon only
+  for a step that needs him (Simon, 2026-12-08). Otherwise it reports what the
+  PR changes, its state and the next decision or action for Simon, and changes
+  nothing yet. A click thus
   never opens an empty session, also for a PR that `ci postland` or Codex
   created, and the prompt attaches the session to the PR at once.
 

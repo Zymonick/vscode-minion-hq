@@ -291,9 +291,11 @@ changes do not open duplicate terminals:
   `.ci/session-titles` has a title `scripts/rename-session` began with that
   `pr-N`, and its transcript lies in any Claude project directory, also of a
   folder outside Kylie such as the one of a Remote Control service. The folder
-  it started in is the first `cwd` in the transcript's first 256 KB whose
-  project directory holds the transcript. Codex threads in the same registry
-  do not count.
+  it started in is the PR worktree when the transcript lies in the worktree's
+  project directory, also for a `/fork-pr` fork whose transcript starts with
+  its parent's history; else it is the first `cwd` in the transcript's first
+  256 KB whose project directory holds the transcript. Codex threads in the
+  same registry do not count.
 - A session that is already running is never resumed a second time: the
   terminal whose process tree holds it is focused, its tmux session is
   attached in a new terminal of the PR, also on another tmux server named by

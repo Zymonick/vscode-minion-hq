@@ -2102,13 +2102,18 @@ function claudeSessionForPr(repoPath, serial) {
       if (!newest || mtime > newest.mtime) newest = { id, file, mtime };
     }
   }
-  const cwd = newest && transcriptCwd(newest.file);
+  const cwd = newest && transcriptCwd(newest.file, repoPath);
   return cwd ? { id: newest.id, cwd, mtime: newest.mtime } : null;
 }
 
-// The folder a Claude transcript started in: the first cwd in its first 256 KB
-// whose Claude project directory holds the transcript.
-function transcriptCwd(file) {
+// The folder a Claude transcript started in: the PR worktree when the
+// transcript lies in the worktree's project directory, else the first cwd in
+// its first 256 KB whose project directory holds the transcript. A /fork-pr
+// fork's transcript starts with its parent's history, in the parent's folder.
+function transcriptCwd(file, worktree) {
+  const dir = path.basename(path.dirname(file));
+  const projectDir = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+  if (projectDir(worktree) === dir) return worktree;
   let head;
   try {
     const fd = fs.openSync(file, 'r');
@@ -2117,11 +2122,10 @@ function transcriptCwd(file) {
       head = buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, buffer.length, 0));
     } finally { fs.closeSync(fd); }
   } catch { return null; }
-  const dir = path.basename(path.dirname(file));
   for (const match of head.matchAll(/"cwd":("(?:[^"\\]|\\.)*")/g)) {
     let cwd;
     try { cwd = JSON.parse(match[1]); } catch { continue; }
-    if (cwd.replace(/[^a-zA-Z0-9]/g, '-') === dir) return cwd;
+    if (projectDir(cwd) === dir) return cwd;
   }
   return null;
 }

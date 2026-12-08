@@ -157,6 +157,26 @@ test("a PR's newest Claude session resumes in a terminal without a prompt, in th
   assert.deepEqual(f.errors, []);
 });
 
+test("a /fork-pr fork whose transcript starts in its parent's folder resumes or attaches in the PR worktree", async (t) => {
+  const f = fixture(t);
+  const id = 'bac761a9-c705-4752-a851-d2276992fc4e';
+  f.session(id, 'pr-7: remove supplier groups', f.repo);
+  // The fork copies its parent's history: the first 256 KB name only the parent's folder.
+  const dir = path.join(f.env.HOME, '.claude', 'projects', f.repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.writeFileSync(path.join(dir, id + '.jsonl'), `${JSON.stringify({ cwd: f.workspace })}\n`.repeat(8000)
+    + `${JSON.stringify({ cwd: f.repo })}\n`);
+  await f.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.repo, env: { MINION_HQ_CLAUDE_PR: f.repo },
+    shellPath: '/bin/bash', shellArgs: ['-ic', `claude --resume ${id}`] }]);
+  // While the fork runs in the background, the click attaches it instead of a new session.
+  f.created.length = 0;
+  fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: id,
+    cwd: f.repo, procStart: procStart(process.pid), entrypoint: 'cli', kind: 'bg' }));
+  await f.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.repo, shellPath: f.claude,
+    shellArgs: ['attach', 'bac761a9'], env: { MINION_HQ_CLAUDE_PR: f.repo } }]);
+});
+
 test('without a Claude session, a new one starts in the worktree with nothing sent', async (t) => {
   const f = fixture(t);
   f.session('55555555-5555-7555-8555-555555555555', 'pr-7: codex thread without a Claude transcript', null);

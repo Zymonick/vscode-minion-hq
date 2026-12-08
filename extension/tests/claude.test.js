@@ -177,12 +177,18 @@ test("a /fork-pr fork whose transcript starts in its parent's folder resumes or 
     shellArgs: ['attach', 'bac761a9'], env: { MINION_HQ_CLAUDE_PR: f.repo } }]);
 });
 
-test('without a Claude session, a new one starts in the worktree with nothing sent', async (t) => {
+test('without a Claude session, a new one starts in the worktree with the briefing prompt', async (t) => {
   const f = fixture(t);
   f.session('55555555-5555-7555-8555-555555555555', 'pr-7: codex thread without a Claude transcript', null);
   await f.click();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.repo, env: { MINION_HQ_CLAUDE_PR: f.repo },
-    shellPath: '/bin/bash', shellArgs: ['-ic', 'claude'] }]);
+  const created = JSON.parse(JSON.stringify(f.created));
+  assert.equal(created.length, 1);
+  assert.deepEqual({ ...created[0], shellArgs: created[0].shellArgs[0] }, { cwd: f.repo, env: { MINION_HQ_CLAUDE_PR: f.repo },
+    shellPath: '/bin/bash', shellArgs: '-ic' });
+  const line = created[0].shellArgs[1];
+  assert.match(line, /^claude 'PR 7 has no Claude session yet\. Read docs\/PR_7\/handoff\.md if it exists, else docs\/PR_7\/spec_short\.md /);
+  assert.match(line, /Do not change anything yet\.'$/);
+  assert.doesNotMatch(line.slice('claude '.length + 1, -1), /'/);
 });
 
 test('New Claude Session starts claude without a PR in the first folder, or names the missing CLI', async (t) => {

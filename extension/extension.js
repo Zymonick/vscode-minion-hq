@@ -2191,7 +2191,7 @@ function agentExecutable(command) {
 // Focus the PR's Claude terminal, or attach its tmux session that no terminal
 // of this window shows, also on another tmux server; else resume its newest session without a
 // prompt, so it shows its last reply and runs no turn, or start one in its
-// worktree, where the first prompt attaches it to the PR. A session already
+// worktree with a briefing prompt, which also attaches it to the PR. A session already
 // running elsewhere is never resumed a second time; a background one opens in
 // `claude attach`.
 async function openClaude(repo) {
@@ -2233,8 +2233,17 @@ async function openClaude(repo) {
   if (!agentExecutable('claude')) throw new Error('the claude CLI is not on PATH or in ~/.local/bin');
   // A fixed VS Code terminal name hides Claude's live title, whose ◐/◑ prefix
   // marks a working session and ✳ one that is idle or waiting for input.
-  claudeTerminal(session ? session.cwd : repo.repoPath, session ? ['--resume', session.id] : [],
+  claudeTerminal(session ? session.cwd : repo.repoPath, session ? ['--resume', session.id] : [briefingPrompt(repo.pr.serial)],
     { MINION_HQ_CLAUDE_PR: repo.repoPath }).show();
+}
+
+// The first prompt of a new PR session, so that the click always shows what
+// the PR is and what it waits for, such as a PR that `ci postland` created.
+function briefingPrompt(serial) {
+  return `PR ${serial} has no Claude session yet. Read docs/PR_${serial}/handoff.md if it exists, `
+    + `else docs/PR_${serial}/spec_short.md and docs/PR_${serial}/prompts.md, and check its scripts/ci status. `
+    + 'Tell me what the PR changes, its state and the next decision or action that it needs from me. '
+    + 'Do not change anything yet.';
 }
 
 // ── Claude session restore ──────────────────────────────────────────────────

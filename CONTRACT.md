@@ -306,11 +306,15 @@ changes do not open duplicate terminals:
   `/fork-pr` fork whose attach terminal closed, focuses the window's open
   `claude attach <job id>` terminal of that session, or else opens one in a
   new terminal of the PR.
-- Without a session, `claude` starts in the PR worktree, so its first prompt
-  attaches it to the PR.
+- Without a session, `claude` starts in the PR worktree with a briefing
+  prompt: read `docs/PR_N/handoff.md` (else `spec_short.md` and `prompts.md`)
+  and the PR's `scripts/ci status`, report what the PR changes, its state and
+  the next decision or action for Simon, and change nothing yet. A click thus
+  never opens an empty session, also for a PR that `ci postland` or Codex
+  created, and the prompt attaches the session to the PR at once.
 
 `claude` is the terminal's process, not a command typed into a shell. Minion HQ
-sends no prompt other than the `continue` of a
+sends no prompt other than this briefing and the `continue` of a
 [restored session](#claude-session-restore) whose last turn did not finish,
 and starts no CI run or agent work by itself. Clicking the
 control never toggles the row; the terminal that it shows opens the row as

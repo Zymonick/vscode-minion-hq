@@ -1399,6 +1399,16 @@ function getHtml(nonce) {
   }
   .prst-schema { cursor: pointer; }
   .prst-schema:hover { text-decoration: underline; }
+  /* The Queue section stays at the bottom of the view, below the rows. */
+  #root { min-height: 100vh; display: flex; flex-direction: column; }
+  .queue { margin-top: auto; position: sticky; bottom: 0; padding-bottom: 4px;
+           background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+           border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border, rgba(128, 128, 128, .35))); }
+  .queue .grp .dim { text-transform: none; letter-spacing: 0; }
+  .ql { display: flex; padding: 1px 8px 1px 20px; font-size: .9em; line-height: 1.4; cursor: default; }
+  .ql b { flex: none; width: 4.6em; font-weight: 600; opacity: .65; }
+  .ql div { min-width: 0; overflow-wrap: anywhere; }
+  .ql-busy div:first-line { color: var(--vscode-charts-yellow, #d7ba7d); }
 </style>
 </head>
 <body>
@@ -1412,6 +1422,7 @@ let agents = {};
 let terminals = [];
 let pins = {}; // the time of each pin, by repository path or session pin key
 let byPr = false; // rows follow their PR number in place of their group
+let queue = null; // the Queue section: { head, items }
 let sentOrder = null;
 let shownHtml = null;
 const commitFiles = {};
@@ -1683,7 +1694,7 @@ function openActiveRow() {
 function render() {
   const root = document.getElementById('root');
   if (!repos.length) {
-    show(root, '<div class="empty">' + (loading ? 'Loading repositories…' : 'No git repositories found.') + '</div>');
+    show(root, '<div class="empty">' + (loading ? 'Loading repositories…' : 'No git repositories found.') + '</div>' + queueHtml());
     return;
   }
   // A landed PR without a worktree stays only while a terminal belongs to it.
@@ -1852,7 +1863,21 @@ function render() {
     }
   }
   h += looseHtml; // every row is pinned
-  show(root, h);
+  show(root, h + queueHtml());
+}
+
+// The Queue section: its header carries the short summary while it is collapsed.
+function queueHtml() {
+  if (!queue) return '';
+  const c = isCollapsed('q|queue', false);
+  let h = '<div class="queue">' + row(0, { grp: true, twist: c, name: 'queue', dim: c ? esc(queue.head) : '', act: 't|q|queue|0' });
+  if (!c) {
+    for (const item of queue.items) {
+      h += '<div class="ql' + (item.busy ? ' ql-busy' : '') + '"><b>' + esc(item.label) + '</b><div>'
+        + item.lines.map(esc).join('<br>') + '</div></div>';
+    }
+  }
+  return h + '</div>';
 }
 
 // A PR or a Claude session without a PR row pins or unpins with its pin
@@ -1954,8 +1979,12 @@ window.addEventListener('message', (ev) => {
     terminals = m.terminals || [];
     pins = m.pins || {};
     byPr = !!m.byPr;
+    if (m.queue) queue = m.queue;
     repos = m.repos;
     openActiveRow();
+    render();
+  } else if (m.type === 'queue') {
+    queue = m.queue;
     render();
   } else if (m.type === 'terminals') {
     terminals = m.terminals;
@@ -2042,12 +2071,11 @@ function procStat(pid) {
   return { ppid: +f[1], start: f[19] };
 }
 
-function scanAgents(repoPaths) {
-  // agent processes (claude/codex) attributed to the repo they work in
-  const map = {};
+// The claude and codex processes of the machine.
+function agentProcesses() {
   const candidates = [];
   let pids = [];
-  try { pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch { return map; }
+  try { pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch { return candidates; }
   for (const pid of pids) {
     let cwd, cmd, ppid = 0, start = '';
     try {
@@ -2061,8 +2089,14 @@ function scanAgents(repoPaths) {
     if (exe === 'claude' || cmd[0].includes('native-binary/claude')) kind = 'claude';
     else if (exe === 'codex') kind = 'codex';
     else continue;
-    candidates.push({ pid: +pid, ppid, kind, cwd, start });
+    candidates.push({ pid: +pid, ppid, kind, cwd, start, server: cmd.includes('app-server') });
   }
+  return candidates;
+}
+
+function scanAgents(repoPaths, candidates = agentProcesses()) {
+  // agent processes (claude/codex) attributed to the repo they work in
+  const map = {};
   // one session = one badge: drop children whose parent is itself an agent process
   const agentPids = new Set(candidates.map((c) => c.pid));
   for (const c of candidates) {
@@ -2080,6 +2114,172 @@ function scanAgents(repoPaths) {
     if (repo) (map[repo] = map[repo] || []).push({ pid: c.pid, kind: c.kind, name });
   }
   return map;
+}
+
+// ── Queue ───────────────────────────────────────────────────────────────────
+// The Queue section at the bottom of the view tells what the automatic work of
+// Kylie CI does: the Codex runs of the machine, the post-land queue of
+// `ci postland` (kylie-postland.service) with its budgets, the master
+// verification and the CI tests. It reads files, the service and /proc and
+// starts nothing.
+const CI_DIR = '/home/azrael/kylie-worktrees/.ci';
+const POSTLAND_UNIT = 'kylie-postland.service';
+const POSTLAND_PAUSE_S = 15 * 60; // kylie-postland.timer starts a run 15 min after the last one
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function readOut(cmd, args) {
+  return new Promise((resolve) => cp.execFile(cmd, args, { timeout: 5000, maxBuffer: 4 * 1024 * 1024 },
+    (err, stdout) => resolve(err ? null : stdout)));
+}
+
+// The arguments of the scripts/ci command that started a process, such as
+// `review 1641`, from the process or one of its parents; null without one.
+function ciCommand(pid) {
+  for (let i = 0; i < 6 && pid > 1; i++) {
+    let args;
+    try {
+      args = fs.readFileSync(`/proc/${pid}/cmdline`).toString().split('\0').filter(Boolean);
+      pid = procStat(pid).ppid;
+    } catch { return null; }
+    const at = args.findIndex((a) => a === 'scripts/ci' || a.endsWith('/scripts/ci'));
+    if (at >= 0) return args.slice(at + 1).join(' ');
+  }
+  return null;
+}
+
+// Each Codex run of the machine, named by its scripts/ci command or else by
+// the folder that it works in. The app server of the Codex app waits for work
+// and is no run.
+function codexRuns(procs) {
+  const pids = new Set(procs.map((p) => p.pid));
+  return procs.filter((p) => p.kind === 'codex' && !p.server && !pids.has(p.ppid))
+    .map((p) => ciCommand(p.ppid) || path.basename(p.cwd));
+}
+
+// A JSON file, parsed again only when its modification time changes.
+function readJsonChanged(file, cache) {
+  let mtime;
+  try { mtime = fs.statSync(file).mtimeMs; } catch { return null; }
+  if (cache[file] && cache[file].mtime === mtime) return cache[file].value;
+  let value = null;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* a write in progress */ }
+  cache[file] = { mtime, value };
+  return value;
+}
+
+// Whether a post-land run works now, and when the last run started and ended.
+async function postlandService() {
+  const out = await readOut('systemctl', ['--user', 'show', POSTLAND_UNIT, '--timestamp=unix',
+    '-p', 'ActiveState', '-p', 'ExecMainStartTimestamp', '-p', 'ExecMainExitTimestamp']);
+  if (out === null) return null;
+  const v = {};
+  for (const line of out.split('\n')) {
+    const i = line.indexOf('=');
+    if (i > 0) v[line.slice(0, i)] = line.slice(i + 1).replace('@', '');
+  }
+  return { running: ['activating', 'active', 'deactivating'].includes(v.ActiveState),
+    start: +v.ExecMainStartTimestamp || 0, exit: +v.ExecMainExitTimestamp || 0 };
+}
+
+// The step that a post-land run works on last and the states of the automatic
+// todos, from the lines that the run printed.
+function postlandRun(lines) {
+  const step = [...lines].reverse().find((l) => /^(post-land job \d+:|finish job:|automatic todo «)/.test(l)) || '';
+  const todos = {};
+  const at = lines.findIndex((l) => l.startsWith('automatic todos: '));
+  for (const l of at < 0 ? [] : lines.slice(at + 1)) {
+    if (!l.startsWith('  ')) break;
+    const status = l.slice(l.lastIndexOf(': ') + 2);
+    todos[status] = (todos[status] || 0) + 1;
+  }
+  return { step, todos };
+}
+
+// Everything that the Queue section shows; `cache` keeps the parsed files and
+// the last run between polls, so a poll reads the journal only while a run
+// works or after a new run.
+async function readQueue(cache, codex, testing) {
+  const service = await postlandService();
+  if (service && (service.running || service.start !== cache.start)) {
+    const out = await readOut('journalctl', ['--user', '-u', POSTLAND_UNIT, '-o', 'cat', '--no-pager',
+      '-n', '500', '--since', '@' + service.start]);
+    if (out !== null) {
+      cache.start = service.start;
+      cache.run = postlandRun(out.split('\n'));
+    }
+  }
+  return { state: readJsonChanged(path.join(CI_DIR, 'postland.json'), cache),
+    verify: readJsonChanged(path.join(CI_DIR, 'verify.json'), cache),
+    service, run: cache.run || null, codex, testing };
+}
+
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+// `14:36` today, `Mon 14:00` in the next or last six days, else the date.
+function clockText(seconds, now) {
+  const d = new Date(seconds * 1000), n = new Date(now * 1000);
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  if (d.toDateString() === n.toDateString()) return hm;
+  if (Math.abs(seconds - now) < 6 * 86400) return WEEKDAYS[d.getDay()] + ' ' + hm;
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// The lines of the Queue section: a short summary for its collapsed header and
+// one entry per topic, each with its label, its text lines and whether it
+// shows work in progress.
+function queueSummary(q, now) {
+  const at = (s) => clockText(s, now);
+  const s = q.state || {};
+  const run = q.service && q.service.running ? q.run : null;
+  const items = [];
+  const codex = q.codex.map((c) => (c === 'postland' && run && run.step.startsWith('post-land job') ? run.step : c));
+  const budget = (agent) => {
+    const b = (s.budgets || {})[agent];
+    const wake = (s.wakes || {})[agent];
+    return [b && `${Math.round(b.used * 100)} % of the week used on ${at(b.checked)}, ${Math.round(b.line * 100)} % allowed`,
+      wake > now && `next job ${at(wake)}`].filter(Boolean).join(' · ');
+  };
+  items.push({ label: 'Codex', busy: codex.length > 0,
+    lines: [codex.length ? 'running: ' + codex.join('; ') : 'idle', budget('codex')].filter(Boolean) });
+  if (budget('claude')) items.push({ label: 'Claude', lines: [budget('claude')] });
+  if (q.service) {
+    items.push({ label: 'Run', busy: !!run, lines: run
+      ? ['since ' + at(q.service.start) + (run.step && !codex.includes(run.step) ? ': ' + run.step : '')]
+      : ['last ' + at(q.service.exit || q.service.start) + ' · next ' + at((q.service.exit || now) + POSTLAND_PAUSE_S)] });
+  }
+  const jobs = s.jobs || [], findings = s.findings || [];
+  const fixes = jobs.filter((j) => j.kind === 'fix');
+  const openPrs = new Set(findings.filter((f) => f.state === 'open').map((f) => f.fix_pr)).size;
+  const count = (state) => findings.filter((f) => f.state === state).length;
+  if (q.state) {
+    const done = [['landed', count('landed')], ['rejected', count('rejected')], ['duplicate', count('duplicate')]]
+      .filter(([, n]) => n).map(([word, n]) => n + ' ' + word);
+    items.push({ label: 'Fixes', lines: [
+      `${fixes.length} queued, ${fixes.filter((j) => j.needs_approval).length} need approval · ${plural(openPrs, 'fix PR')} open`,
+      ...(done.length ? ['done: ' + done.join(', ')] : [])] });
+    const sweeps = jobs.length - fixes.length;
+    if (sweeps) items.push({ label: 'Sweep', lines: [sweeps + ' queued'] });
+    const finish = s.finish;
+    if (finish) {
+      const skipped = Object.entries(finish.skipped || {}).filter(([, n]) => n).map(([why, n]) => n + ' ' + why);
+      items.push({ label: 'Finish', lines: [[
+        plural(finish.queue.length, 'PR') + ' queued' + (finish.queue.length ? ': ' + finish.queue.map((n) => 'pr-' + n).join(', ') : ''),
+        ...skipped, s.finish_wake_at > now && 'next ' + at(s.finish_wake_at)].filter(Boolean).join(' · ')] });
+    }
+  }
+  const todos = q.run && Object.entries(q.run.todos);
+  if (todos && todos.length) items.push({ label: 'Todos', lines: [todos.map(([why, n]) => n + ' ' + why).join(', ')] });
+  const v = q.verify;
+  if (v && v.status) {
+    const when = v.finished || v.started || v.requested;
+    items.push({ label: 'Master', busy: v.status === 'running' || v.status === 'queued', lines: [
+      [v.status, when && at(new Date(when.replace(' ', 'T')).getTime() / 1000), (v.master_sha || '').slice(0, 7)]
+        .filter(Boolean).join(' · ')] });
+  }
+  if (q.testing.length) items.push({ label: 'Tests', busy: true, lines: [q.testing.map((n) => 'pr-' + n).join(', ')] });
+  const head = [codex.length ? `Codex ${codex.length} running` : 'Codex idle',
+    q.state && `${fixes.length} fixes queued`, q.state && `${plural(openPrs, 'fix PR')} open`].filter(Boolean).join(' · ');
+  return { head, items };
 }
 
 // ── Claude per PR ───────────────────────────────────────────────────────────
@@ -2855,6 +3055,10 @@ class StatsViewProvider {
     this.landed = new Map(); // landed PRs without a worktree, by their former worktree path
     this.fileStats = new Map();
     this.agents = {};
+    this.testing = []; // the PRs whose CI operation runs, as numbers
+    this.queue = null; // what the Queue section shows
+    this.queueCache = {};
+    this.queueReading = false;
     this.terminalList = null; // gives each terminal its key, label and folder
     this.store = null; // the extension's global state, which keeps the pins
     this.terminalsSent = null;
@@ -2906,6 +3110,7 @@ class StatsViewProvider {
         this.agents = scanAgents(repos);
         const testing = scanTestingSerials(
           repos.filter((r) => /^pr-\d+$/.test(path.basename(r))));
+        this.testing = [...testing].sort((a, b) => a - b);
         const results = new Array(repos.length);
         const publish = () => {
           if (!current()) {
@@ -3087,8 +3292,24 @@ class StatsViewProvider {
     this.terminalsSent = JSON.stringify(terminals);
     this.view.webview.postMessage({
       type: 'data', repos, loading: this.loading,
-      agents: this.agents, terminals, pins: this.pins(), byPr: this.byPr(),
+      agents: this.agents, terminals, pins: this.pins(), byPr: this.byPr(), queue: this.queue,
     });
+  }
+
+  // Reads the Queue section again and posts it when it changes.
+  async refreshQueue(procs) {
+    if (this.queueReading) return;
+    this.queueReading = true;
+    try {
+      const queue = queueSummary(await readQueue(this.queueCache, codexRuns(procs), this.testing), Date.now() / 1000);
+      if (JSON.stringify(queue) === JSON.stringify(this.queue)) return;
+      this.queue = queue;
+      if (this.view) this.view.webview.postMessage({ type: 'queue', queue });
+    } catch (error) {
+      log('queue: ' + error.message);
+    } finally {
+      this.queueReading = false;
+    }
   }
 
   // The window's terminals in opening order, each with its label and its PR
@@ -3649,8 +3870,11 @@ function activate(context) {
     }
   };
 
+  provider.refreshQueue(agentProcesses());
   const agentPoll = setInterval(() => {
-    const a = scanAgents(provider.repos);
+    const procs = agentProcesses();
+    provider.refreshQueue(procs);
+    const a = scanAgents(provider.repos, procs);
     if (JSON.stringify(a) !== JSON.stringify(provider.agents)) {
       provider.agents = a;
       provider.push();

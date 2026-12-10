@@ -511,6 +511,33 @@ session running and turns the process into `claude agents`, whose prompt
 starts a new session. Within one second, Minion HQ then closes that attach
 terminal. The `Minion HQ` output channel logs each opened and closed session.
 
+## Queue
+
+A `queue` section at the bottom of the view tells what the automatic work of
+Kylie CI does (Simon, 2026-12-10). It stays at the bottom while the rows
+scroll and starts open. A click on its header collapses it to one line: the
+number of Codex runs, the queued fixes and the open fix PRs. The webview keeps
+this state. Its lines, each only when it has content:
+
+- Codex: each running Codex run, named by the `scripts/ci` arguments of the
+  process that started it, such as `review 1641`, or else by its folder; a run
+  of `ci postland` takes the job line that the run printed last. The Codex app
+  server is no run. Below: the week use, the allowed use and the next job time
+  from `.ci/postland.json`. Claude: the same budget line.
+- Run: the start and last step of a running `kylie-postland.service`, or its
+  last end and its next start 15 minutes later.
+- Fixes, Sweep and Finish: the queued fix jobs and those that need approval,
+  the open fix PRs, the counts of done findings, the queued sweeps, and the
+  finish queue with its skip counts and its next start.
+- Todos: the automatic todos by the status that the last run printed.
+- Master: the status, time and commit of `.ci/verify.json`.
+- Tests: the PRs whose CI lock a process holds.
+
+Lines with work in progress show their first line in yellow. The agent scan
+reads the section every 7 s: one `systemctl --user show` call, the state files
+only when their modification time changes, and the service's journal only
+during a run or after a new run. It starts nothing.
+
 ## User-run CI requests
 
 `ci land` and `ci remove` run only in a terminal that no agent started. The

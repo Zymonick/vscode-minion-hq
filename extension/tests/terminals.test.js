@@ -210,15 +210,16 @@ test('when the active terminal closes, the next idle row shows, and the next row
   assert.deepEqual(f.shown, ['✳ d', '⏳ c'], 'no idle row left: the nearest row above');
 });
 
-test('the manifest has no Terminals view, keeps the cycling keys, the new-session key and Shift+Enter, and hides the terminal tab list', () => {
+test('the manifest has no Terminals view, keeps the cycling keys, the new-session and continue keys and Shift+Enter, and hides the terminal tab list', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).contributes;
   assert.deepEqual(manifest.views.diffStats.map((v) => v.id), ['scmDiffStats']);
   assert.deepEqual(manifest.keybindings.map((k) => [k.key, k.command, k.when]), [
     ['ctrl+pagedown', 'scmDiffStats.terminal.focusNext', 'terminalFocus && !terminalEditorFocus'],
     ['ctrl+pageup', 'scmDiffStats.terminal.focusPrevious', 'terminalFocus && !terminalEditorFocus'],
     ['ctrl+shift+n', 'scmDiffStats.claude.new', undefined],
+    ['ctrl+shift+j', 'scmDiffStats.claude.continueNext', undefined],
     ['shift+enter', 'workbench.action.terminal.sendSequence', 'terminalFocus'],
   ]);
-  assert.deepEqual(manifest.keybindings[3].args, { text: '\u001b\r' }, 'Shift+Enter sends the bytes of Alt+Enter');
+  assert.deepEqual(manifest.keybindings[4].args, { text: '\u001b\r' }, 'Shift+Enter sends the bytes of Alt+Enter');
   assert.equal(manifest.configurationDefaults['terminal.integrated.tabs.enabled'], false);
 });

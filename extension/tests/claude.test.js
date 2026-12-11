@@ -73,7 +73,7 @@ function fixture(t) {
     TerminalExitReason: { Unknown: 0, Shutdown: 1, Process: 2, User: 3, Extension: 4 },
   };
   const env = { ...process.env, HOME: home, PATH: bin };
-  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, claudeTmux, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
+  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, claudeTmux, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
     module: { exports: {} }, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
     process: Object.assign(Object.create(process), { env }),
     require: (name) => name === 'vscode' ? vscode : require(name),
@@ -201,6 +201,41 @@ test('New Claude Session starts claude without a PR in the first folder, or name
   f.newClaudeSession();
   assert.equal(f.created.length, 1);
   assert.deepEqual(f.errors, ['Minion HQ: the claude CLI is not on PATH or in ~/.local/bin']);
+});
+
+test('Continue Next PR opens the first PR row from the top without a Claude terminal or agent, landed and postponed PRs excluded', async (t) => {
+  const f = fixture(t);
+  const pr = (serial, extra) => {
+    const repoPath = path.join(path.dirname(f.repo), 'pr-' + serial);
+    f.provider.data.set(repoPath, { repoPath, name: 'pr-' + serial, pr: { serial, status: 'wip' }, ...extra });
+    return repoPath;
+  };
+  const [p8, p9, p10, p11, p12] = [pr(8, { postponed: true }), pr(9), pr(10), pr(11), pr(12)];
+  const p13 = pr(13);
+  f.provider.data.get(p13).pr.status = 'landed';
+  f.provider.data.set(f.workspace, { repoPath: f.workspace, name: 'kylie', pr: null });
+  f.provider.repos = [f.workspace, f.repo, p8, p9, p10, p11, p12, p13];
+  f.provider.terminalList = new f.TerminalList();
+  const claudeOf = (repoPath) => { const c = f.terminal('node'); c.creationOptions = { env: { MINION_HQ_CLAUDE_PR: repoPath } }; return c; };
+  f.terminals.push(f.terminal('bash local'), claudeOf(p9));
+  f.provider.agents = { [p10]: [{ pid: 1, kind: 'codex', name: '' }] };
+  f.provider.onMessage({ type: 'order', paths: [p9, p12, '/gone/pr-99', p8, p10, p11] });
+  const opened = () => f.created.map((o) => o.env.MINION_HQ_CLAUDE_PR);
+
+  await f.provider.continueNextPr();
+  assert.deepEqual(opened(), [p12], 'the first row from the top: pr-9 has a Claude terminal');
+  assert.match(f.created[0].shellArgs[1], /^claude 'PR 12 has no Claude session yet\./);
+  f.terminals.push(...f.made);
+  await f.provider.continueNextPr();
+  assert.deepEqual(opened(), [p12, p11], 'pr-8 is postponed and an agent works in pr-10');
+  f.terminals.push(f.made[1]);
+  await f.provider.continueNextPr();
+  assert.deepEqual(opened(), [p12, p11, f.repo], 'a PR row that the view did not post follows in repository order');
+  f.terminals.push(f.made[2]);
+  await f.provider.continueNextPr();
+  assert.equal(f.created.length, 3, 'pr-13 has landed');
+  assert.deepEqual(f.infos, ['Minion HQ: each open PR that is not postponed has a session.']);
+  assert.deepEqual(f.errors, []);
 });
 
 test("new Claude terminals keep Claude's live title and stay attached to their PR", async (t) => {

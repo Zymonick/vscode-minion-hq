@@ -179,7 +179,8 @@ test('pinned rows lead under an open header, the newest pin first, before the te
   assert.deepEqual(names(v.root.innerHTML).filter((n) => !/^(✳|bash)/.test(n)),
     ['pinned (2)', 'pr-7', 'pr-3', 'terminals (1)', 'kylie', 'invoice (1)', 'pr-5']);
   assert.ok(v.root.innerHTML.indexOf('pr-3') < v.root.innerHTML.indexOf('bash'));
-  assert.deepEqual(plain(v.posted.filter((m) => m.type === 'terminalOrder')), [{ type: 'terminalOrder', keys: ['2', '3', '1', '4'] }]);
+  assert.deepEqual(plain(v.posted.filter((m) => m.type === 'order')), [{ type: 'order', keys: ['2', '3', '1', '4'],
+    paths: ['/w/pr-7', '/w/pr-3', '/w/pr-5'] }], 'Continue Next PR follows the PR rows in the order of the rows');
 
   const pins = [...v.root.innerHTML.matchAll(/<span class="pin( pin-on)?" data-pin="([^"]*)" title="([^"]*)">/g)];
   assert.deepEqual(pins.map((m) => [m[2], !!m[1], m[3]]),
@@ -206,7 +207,7 @@ test('a pinned Claude session without a PR row leaves the terminals and leads wi
   v.send({ type: 'data', terminals, pins: { 'session:s1': 300, '/w/pr-3': 200, 'session:s4': 100 }, repos });
   assert.deepEqual(names(v.root.innerHTML), ['pinned (3)', '✳ Ideas', 'pr-3', '✳ Mail', 'terminals (1)', 'bash local', 'kylie', 'no group (1)', 'pr-5']);
   assert.match(v.root.innerHTML, /<span class="pin pin-on" data-pin="session:s1" title="Unpin">/);
-  assert.deepEqual(plain(v.posted.filter((m) => m.type === 'terminalOrder')).at(-1), { type: 'terminalOrder', keys: ['2', '3', '4', '1'] });
+  assert.deepEqual(plain(v.posted.filter((m) => m.type === 'order')).at(-1).keys, ['2', '3', '4', '1']);
   v.click({ target: { closest: (selector) => (selector === '.pin' ? { dataset: { pin: 'session:s1' } } : null) } });
   assert.deepEqual(plain(v.posted.at(-1)), { type: 'pin', key: 'session:s1' });
 });

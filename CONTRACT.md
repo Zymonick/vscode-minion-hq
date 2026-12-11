@@ -488,6 +488,18 @@ and focuses the terminal. Without the `claude` CLI it shows an error and opens
 no terminal. In a terminal, the key runs the command only when
 `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`.
 
+Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR without a Session`
+in any part of the window (Simon, 2026-12-11). It does what the [Claude
+control](#claude-per-pr) of the first PR row from the top does whose PR has a
+worktree, has not landed, is not postponed, has no Claude terminal of the
+window and no agent at work in its worktree, as its `●` marker shows. The rows keep the order of
+the view, which the view posts when it changes; rows that the view did not
+show yet follow in [repository order](#repository-order). Each press thus
+opens the next such PR, because the PR that the last press opened has a
+Claude terminal. Without such a PR, a message tells so and nothing opens. In a
+terminal, the key needs `scmDiffStats.claude.continueNext` in
+`terminal.integrated.commandsToSkipShell`.
+
 In a terminal, Shift+Enter sends Esc and Enter, the bytes of Alt+Enter, so
 Claude adds a line break to its prompt and does not send it. Without this key,
 VS Code sends a plain Enter for Shift+Enter, and Claude in tmux cannot see the

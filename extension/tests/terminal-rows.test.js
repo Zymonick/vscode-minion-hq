@@ -79,7 +79,7 @@ test('a terminal belongs to the PR row whose control opened it, whose number its
   f.provider.onMessage({ type: 'terminal', key: keys[1] });
   f.provider.onMessage({ type: 'terminal', key: 'gone' });
   assert.deepEqual(f.shown, ['✳ pr-7 ci [wip] three words']);
-  f.provider.onMessage({ type: 'terminalOrder', keys: [keys[2], 7, keys[0]] });
+  f.provider.onMessage({ type: 'order', keys: [keys[2], 7, keys[0]] });
   assert.deepEqual([...f.provider.terminalList.order], [keys[2], keys[0]], 'the rows give the cycling order');
 });
 
@@ -133,7 +133,7 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
   assert.match(html, /<span class="term term-on" data-term="2" title="✳ pr-7 idle">✳<\/span><span class="term" data-term="3" title="codex &lt;b&gt;">›_<\/span>/);
   assert.match(html, /data-term="5" title="bash">›_<\/span><span class="claude" data-claude="\/w\/pr-8"/, 'a shell without Claude keeps the control');
   assert.equal([...html.matchAll(/class="claude"/g)].length, 1, 'the row with a Claude terminal has no Claude control');
-  assert.deepEqual(plain(posted.filter((m) => m.type === 'terminalOrder')), [{ type: 'terminalOrder', keys: ['1', '4', '2', '3', '5'] }],
+  assert.deepEqual(plain(posted.filter((m) => m.type === 'order').map((m) => m.keys)), [['1', '4', '2', '3', '5']],
     'the cycling order is the order of the rows');
 
   click({ target: { closest: (selector) => selector === '.term' ? { dataset: { term: '3' } } : null } });

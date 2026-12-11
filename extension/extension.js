@@ -1718,12 +1718,14 @@ function render() {
     looseHtml += row(0, { grp: true, twist: tc, name: 'terminals (' + loose.length + ')', act: 't|p|~terminals|0' });
     if (!tc) for (const t of loose) looseHtml += termRow(t);
   }
-  // Ctrl+PageDown and Ctrl+PageUp follow the terminals in the order of the rows.
+  // Ctrl+PageDown and Ctrl+PageUp follow the terminals in the order of the
+  // rows, and Continue Next PR the PR rows.
   const termsOf = (list) => list.flatMap((r) => (r.term ? [r.term] : terminals.filter((t) => t.repoPath === r.repoPath)));
-  const order = [...termsOf(pinned), ...loose, ...termsOf(shown.slice(pinned.length))].map((t) => t.key);
+  const order = { type: 'order', keys: [...termsOf(pinned), ...loose, ...termsOf(shown.slice(pinned.length))].map((t) => t.key),
+    paths: shown.filter((r) => r.pr).map((r) => r.repoPath) };
   if (JSON.stringify(order) !== sentOrder) {
     sentOrder = JSON.stringify(order);
-    vscode.postMessage({ type: 'terminalOrder', keys: order });
+    vscode.postMessage(order);
   }
   let header = null;
   for (const r of shown) {
@@ -3055,6 +3057,7 @@ class StatsViewProvider {
     this.landed = new Map(); // landed PRs without a worktree, by their former worktree path
     this.fileStats = new Map();
     this.agents = {};
+    this.rowOrder = []; // the paths of the PR rows in the order the view shows them
     this.testing = []; // the PRs whose CI operation runs, as numbers
     this.queue = null; // what the Queue section shows
     this.queueCache = {};
@@ -3279,6 +3282,29 @@ class StatsViewProvider {
     return true;
   }
 
+  // What the Claude control of a PR row does; a failure shows an error.
+  async claudeControl(repo) {
+    try {
+      await openClaude(repo);
+    } catch (error) {
+      log('claude: ' + repo.name + ': ' + error.message);
+      vscode.window.showErrorMessage(`Could not open Claude for ${repo.name}: ${error.message}`);
+    }
+  }
+
+  // Continue Next PR (Ctrl+Shift+J) does what the Claude control of the first
+  // PR row from the top does whose PR is neither landed nor postponed, with no
+  // Claude terminal of the window and no agent at work in it. Rows that the
+  // view did not show yet follow in repository order.
+  continueNextPr() {
+    const busy = new Set(this.terminals().filter((t) => t.claude).map((t) => t.repoPath));
+    const repo = [...new Set([...this.rowOrder, ...this.repos])].map((p) => this.data.get(p))
+      .find((r) => r && r.pr && !r.postponed && !/^(landed|deployed)$/.test(r.pr.status)
+        && !busy.has(r.repoPath) && !this.agents[r.repoPath]?.length);
+    if (repo) return this.claudeControl(repo);
+    vscode.window.showInformationMessage('Minion HQ: each open PR that is not postponed has a session.');
+  }
+
   // A row of the view: a repository, or a landed PR without a worktree.
   row(repoPath) {
     return this.data.get(repoPath) || this.landed.get(repoPath);
@@ -3376,17 +3402,12 @@ class StatsViewProvider {
       const list = this.terminalList;
       const terminal = list && vscode.window.terminals.find((t) => list.ids.get(t) === m.key);
       if (terminal) terminal.show();
-    } else if (m.type === 'terminalOrder') {
+    } else if (m.type === 'order') {
       if (this.terminalList && Array.isArray(m.keys)) this.terminalList.order = m.keys.filter((k) => typeof k === 'string');
+      if (Array.isArray(m.paths)) this.rowOrder = m.paths;
     } else if (m.type === 'claude') {
       const repo = this.row(m.repoPath);
-      if (!repo || !repo.pr || repo.landed) return;
-      try {
-        await openClaude(repo);
-      } catch (error) {
-        log('claude: ' + repo.name + ': ' + error.message);
-        vscode.window.showErrorMessage(`Could not open Claude for ${repo.name}: ${error.message}`);
-      }
+      if (repo && repo.pr && !repo.landed) await this.claudeControl(repo);
     } else if (m.type === 'pin') {
       await this.togglePin(m.key);
     } else if (m.type === 'case') {
@@ -3705,6 +3726,7 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.loading', () => {}));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.refresh', () => provider.refresh()));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', newClaudeSession));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.continueNext', () => provider.continueNextPr()));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.collapseAll', () => provider.setExpansion('collapse')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.expandAll', () => provider.setExpansion('expand')));
   vscode.commands.executeCommand('setContext', 'scmDiffStats.byPr', provider.byPr());

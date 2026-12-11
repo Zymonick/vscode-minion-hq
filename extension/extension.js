@@ -3293,16 +3293,17 @@ class StatsViewProvider {
   }
 
   // Continue Next PR (Ctrl+Shift+J) does what the Claude control of the first
-  // PR row from the top does whose PR is neither landed nor postponed, with no
-  // Claude terminal of the window and no agent at work in it. Rows that the
-  // view did not show yet follow in repository order.
+  // PR row from the top does whose PR is blocked or ready to land and not
+  // postponed, with no Claude terminal of the window and no agent at work in
+  // it. A wip PR is left alone: its session works, also in the background.
+  // Rows that the view did not show yet follow in repository order.
   continueNextPr() {
     const busy = new Set(this.terminals().filter((t) => t.claude).map((t) => t.repoPath));
     const repo = [...new Set([...this.rowOrder, ...this.repos])].map((p) => this.data.get(p))
-      .find((r) => r && r.pr && !r.postponed && !/^(landed|deployed)$/.test(r.pr.status)
+      .find((r) => r && r.pr && !r.postponed && /^(blocked|ready-to-land)$/.test(r.pr.status)
         && !busy.has(r.repoPath) && !this.agents[r.repoPath]?.length);
     if (repo) return this.claudeControl(repo);
-    vscode.window.showInformationMessage('Minion HQ: each open PR that is not postponed has a session.');
+    vscode.window.showInformationMessage('Minion HQ: each blocked or ready-to-land PR that is not postponed has a session.');
   }
 
   // A row of the view: a repository, or a landed PR without a worktree.

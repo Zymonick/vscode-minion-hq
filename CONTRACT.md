@@ -491,8 +491,10 @@ no terminal. In a terminal, the key runs the command only when
 Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR without a Session`
 in any part of the window (Simon, 2026-12-11). It does what the [Claude
 control](#claude-per-pr) of the first PR row from the top does whose PR has a
-worktree, has not landed, is not postponed, has no Claude terminal of the
-window and no agent at work in its worktree, as its `●` marker shows. The rows keep the order of
+worktree, is `blocked` or `ready to land`, is not postponed, has no Claude
+terminal of the window and no agent at work in its worktree, as its `●` marker
+shows. A PR in another state, such as `wip`, is skipped, because its session
+works, also in the background (Simon, 2026-12-11). The rows keep the order of
 the view, which the view posts when it changes; rows that the view did not
 show yet follow in [repository order](#repository-order). Each press thus
 opens the next such PR, because the PR that the last press opened has a

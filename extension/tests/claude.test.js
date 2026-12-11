@@ -203,38 +203,39 @@ test('New Claude Session starts claude without a PR in the first folder, or name
   assert.deepEqual(f.errors, ['Minion HQ: the claude CLI is not on PATH or in ~/.local/bin']);
 });
 
-test('Continue Next PR opens the first PR row from the top without a Claude terminal or agent, landed and postponed PRs excluded', async (t) => {
+test('Continue Next PR opens the first blocked or ready-to-land PR row from the top without a Claude terminal or agent', async (t) => {
   const f = fixture(t);
-  const pr = (serial, extra) => {
+  const pr = (serial, status, extra) => {
     const repoPath = path.join(path.dirname(f.repo), 'pr-' + serial);
-    f.provider.data.set(repoPath, { repoPath, name: 'pr-' + serial, pr: { serial, status: 'wip' }, ...extra });
+    f.provider.data.set(repoPath, { repoPath, name: 'pr-' + serial, pr: { serial, status }, ...extra });
     return repoPath;
   };
-  const [p8, p9, p10, p11, p12] = [pr(8, { postponed: true }), pr(9), pr(10), pr(11), pr(12)];
-  const p13 = pr(13);
-  f.provider.data.get(p13).pr.status = 'landed';
+  const p8 = pr(8, 'blocked', { postponed: true });
+  const [p9, p10, p11, p12] = [pr(9, 'ready-to-land'), pr(10, 'blocked'), pr(11, 'blocked'), pr(12, 'ready-to-land')];
+  const [p13, p14, p15] = [pr(13, 'landed'), pr(14, 'wip'), pr(15, 'checks-outdated')];
+  f.provider.data.get(f.repo).pr.status = 'blocked';
   f.provider.data.set(f.workspace, { repoPath: f.workspace, name: 'kylie', pr: null });
-  f.provider.repos = [f.workspace, f.repo, p8, p9, p10, p11, p12, p13];
+  f.provider.repos = [f.workspace, p13, p14, p15, f.repo, p8, p9, p10, p11, p12];
   f.provider.terminalList = new f.TerminalList();
   const claudeOf = (repoPath) => { const c = f.terminal('node'); c.creationOptions = { env: { MINION_HQ_CLAUDE_PR: repoPath } }; return c; };
   f.terminals.push(f.terminal('bash local'), claudeOf(p9));
   f.provider.agents = { [p10]: [{ pid: 1, kind: 'codex', name: '' }] };
-  f.provider.onMessage({ type: 'order', paths: [p9, p12, '/gone/pr-99', p8, p10, p11] });
+  f.provider.onMessage({ type: 'order', paths: [p14, p9, p12, '/gone/pr-99', p8, p15, p10, p11] });
   const opened = () => f.created.map((o) => o.env.MINION_HQ_CLAUDE_PR);
 
   await f.provider.continueNextPr();
-  assert.deepEqual(opened(), [p12], 'the first row from the top: pr-9 has a Claude terminal');
+  assert.deepEqual(opened(), [p12], 'pr-14 is wip and pr-9 has a Claude terminal');
   assert.match(f.created[0].shellArgs[1], /^claude 'PR 12 has no Claude session yet\./);
   f.terminals.push(...f.made);
   await f.provider.continueNextPr();
-  assert.deepEqual(opened(), [p12, p11], 'pr-8 is postponed and an agent works in pr-10');
+  assert.deepEqual(opened(), [p12, p11], 'pr-8 is postponed, pr-15 has outdated checks and an agent works in pr-10');
   f.terminals.push(f.made[1]);
   await f.provider.continueNextPr();
-  assert.deepEqual(opened(), [p12, p11, f.repo], 'a PR row that the view did not post follows in repository order');
+  assert.deepEqual(opened(), [p12, p11, f.repo], 'a PR row that the view did not post follows in repository order, after landed pr-13');
   f.terminals.push(f.made[2]);
   await f.provider.continueNextPr();
-  assert.equal(f.created.length, 3, 'pr-13 has landed');
-  assert.deepEqual(f.infos, ['Minion HQ: each open PR that is not postponed has a session.']);
+  assert.equal(f.created.length, 3);
+  assert.deepEqual(f.infos, ['Minion HQ: each blocked or ready-to-land PR that is not postponed has a session.']);
   assert.deepEqual(f.errors, []);
 });
 

@@ -188,7 +188,7 @@ test('without a Claude session, a new one starts in the worktree with the briefi
   const line = created[0].shellArgs[1];
   assert.match(line, /^claude 'PR 7 has no Claude session yet\. Read docs\/PR_7\/handoff\.md if it exists, else docs\/PR_7\/spec_short\.md /);
   assert.match(line, /If the PR is blocked, the status names Agent as the owner of the blocker, and no ci postland or ci audit job still works in the PR, bring the PR to ready to land /);
-  assert.match(line, /and do not change anything yet\.'$/);
+  assert.match(line, /Otherwise tell me only the next decision or action that it needs from me, and do not change anything yet\.'$/);
   assert.doesNotMatch(line.slice('claude '.length + 1, -1), /'/);
 });
 

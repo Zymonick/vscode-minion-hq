@@ -2442,14 +2442,14 @@ async function openClaude(repo) {
 }
 
 // The first prompt of a new PR session, so that the click always shows what
-// the PR is and what it waits for, such as a PR that `ci postland` created.
+// the PR waits for, such as a PR that `ci postland` created.
 // A blocker that an agent owns is fixed at once instead of reported.
 function briefingPrompt(serial) {
   return `PR ${serial} has no Claude session yet. Read docs/PR_${serial}/handoff.md if it exists, `
     + `else docs/PR_${serial}/spec_short.md and docs/PR_${serial}/prompts.md, and check its scripts/ci status. `
     + 'If the PR is blocked, the status names Agent as the owner of the blocker, and no ci postland or ci audit job '
     + 'still works in the PR, bring the PR to ready to land with the kylie-ci PR sequence. Ask me only for a step that needs me. '
-    + 'Otherwise tell me what the PR changes, its state and the next decision or action that it needs from me, '
+    + 'Otherwise tell me only the next decision or action that it needs from me, '
     + 'and do not change anything yet.';
 }
 

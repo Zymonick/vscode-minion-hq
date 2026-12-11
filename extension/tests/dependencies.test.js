@@ -167,7 +167,7 @@ test('complexity scoring skips vendor sides and still scores the application ada
   assert.equal(movedTotal.cognitive, -3, 'only the formerly owned application side should count');
 });
 
-test('complexity scoring skips migration sides', async () => {
+test('complexity scoring skips migration and root docs sides', async () => {
   const { context, collectComplexity } = load();
   vm.runInContext(`
     qltyRoot = async () => '/scratch';
@@ -184,12 +184,16 @@ test('complexity scoring skips migration sides', async () => {
   `, context);
   const migration = { path: 'invoice/migrations/0042_payee.py', cx: { cognitive: 999 } };
   const views = { path: 'invoice/views.py' };
-  const total = await collectComplexity('/repo', 'base', [migration, views], {}, { baseRoots: [], headRoots: [] });
+  const record = { path: 'docs/PR_1683/repair_list.py', cx: { cognitive: 999 } };
+  const appDocs = { path: 'invoice/docs/render.py' };
+  const total = await collectComplexity('/repo', 'base', [migration, views, record, appDocs], {}, { baseRoots: [], headRoots: [] });
   assert.equal(migration.cx, undefined);
+  assert.equal(record.cx, undefined);
   assert.equal(views.cx.head, 3);
-  assert.equal(total.files, 1);
+  assert.equal(appDocs.cx.head, 3, 'only the root docs/ directory is excluded');
+  assert.equal(total.files, 2);
   assert.equal(total.checks.files, 0);
-  assert.ok(context.scoredPaths.every(([, paths]) => !paths.includes(migration.path)));
+  assert.ok(context.scoredPaths.every(([, paths]) => !paths.includes(migration.path) && !paths.includes(record.path)));
 
   const moved = { path: 'invoice/migrations/0043_backfill.py' };
   const movedTotal = await collectComplexity('/repo', 'base', [moved], { [moved.path]: 'invoice/backfill.py' }, {

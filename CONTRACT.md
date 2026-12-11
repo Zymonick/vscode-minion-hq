@@ -156,8 +156,8 @@ All reopen every group, so an opened section shows its files.
 ## Line totals
 
 Worktree, Staged, Changes, Vs master, collapsed worktree, and commit line totals
-exclude root `docs/` files and the same CI, test, migration, and identified
-vendor paths as application complexity. Reuse the complexity path classifier and vendor
+exclude the same root `docs/`, CI, test, migration, and identified vendor
+paths as application complexity. Reuse the complexity path classifier and vendor
 identification rules. Application templates, styles, and other unscored file
 types still contribute their changed lines.
 
@@ -202,8 +202,9 @@ these paths remains counted, including application CLI code. Directory or file
 names that merely contain `ci`, `test`, or `audit` do not establish an exclusion.
 Tests embedded in application files are not separated from their file's score.
 
-Identified vendor libraries and migration files, in a directory named
-`migrations`, stay outside both totals and show no score; each side of a rename
+Identified vendor libraries, root `docs/` files (PR records and one-off
+analysis scripts), and migration files, in a directory named `migrations`,
+stay outside both totals and show no score; each side of a rename
 is classified by its own path. Scores compare the merge
 base with the same working files used by the branch diff; unscored files show
 no score.

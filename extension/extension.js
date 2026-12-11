@@ -159,10 +159,15 @@ function parseRenames(out) {
   return map;
 }
 
-function isExcludedLinePath(filePath) {
+// Root docs/ holds PR records and one-off analysis scripts, never application code.
+function isDocsPath(filePath) {
   // Git quotes paths containing non-ASCII or special characters.
+  return filePath.replace(/^"|"$/g, '').startsWith('docs/');
+}
+
+function isExcludedLinePath(filePath) {
   const normalized = filePath.replace(/^"|"$/g, '');
-  return normalized.startsWith('docs/') || isVerificationPath(normalized) || isMigrationPath(normalized);
+  return isDocsPath(normalized) || isVerificationPath(normalized) || isMigrationPath(normalized);
 }
 
 function sumFiles(files) {
@@ -1215,10 +1220,10 @@ async function collectComplexity(repoPath, mergeBase, files, renames, dependenci
     const ext = qltyExt(f.path);
     if (!ext) continue;
     const old = renames[f.path] || f.path;
-    if (!f.vendorHead && !vendorAt(f.path, dependencies?.headRoots || []) && !isMigrationPath(f.path)) {
+    if (!f.vendorHead && !vendorAt(f.path, dependencies?.headRoots || []) && !isMigrationPath(f.path) && !isDocsPath(f.path)) {
       wanted.push({ f, side: 'head', path: f.path, ext });
     }
-    if (!f.vendorBase && !vendorAt(old, dependencies?.baseRoots || []) && !isMigrationPath(old)) {
+    if (!f.vendorBase && !vendorAt(old, dependencies?.baseRoots || []) && !isMigrationPath(old) && !isDocsPath(old)) {
       wanted.push({ f, side: 'base', path: old, ext: qltyExt(old) || ext });
     }
   }
@@ -2007,6 +2012,7 @@ const CODE_EXTS = new Set(${JSON.stringify([...CODE_EXTS])});
 ${isVerificationPath.toString()}
 ${isMigrationPath.toString()}
 ${fileGroup.toString()}
+${isDocsPath.toString()}
 ${isExcludedLinePath.toString()}
 ${sumFiles.toString()}
 

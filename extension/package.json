@@ -2,7 +2,7 @@
   "name": "scm-diff-stats",
   "displayName": "Minion HQ",
   "description": "A command center for your worktrees, diffs, and branch tools.",
-  "version": "0.13.119",
+  "version": "0.13.120",
   "icon": "media/minion-hq.png",
   "publisher": "simon",
   "engines": {
@@ -67,6 +67,30 @@
       {
         "command": "scmDiffStats.terminal.focusPrevious",
         "title": "Minion HQ: Focus Previous Terminal in the Minion HQ Rows"
+      },
+      {
+        "command": "scmDiffStats.codex.finish",
+        "title": "Minion HQ: Finish One PR with Codex"
+      },
+      {
+        "command": "scmDiffStats.codex.new",
+        "title": "Minion HQ: New Codex Session"
+      },
+      {
+        "command": "scmDiffStats.codex.continueNext",
+        "title": "Minion HQ: Continue Next PR with Codex"
+      },
+      {
+        "command": "scmDiffStats.codex.wait",
+        "title": "Minion HQ: Toggle Codex Continuation after Deployment"
+      },
+      {
+        "command": "scmDiffStats.codex.minion",
+        "title": "Minion HQ: New Codex Session in Minion HQ"
+      },
+      {
+        "command": "scmDiffStats.codex.business",
+        "title": "Minion HQ: New Codex Session in Business Operations"
       },
       {
         "command": "scmDiffStats.claude.new",

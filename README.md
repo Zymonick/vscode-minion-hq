@@ -1,6 +1,6 @@
 # Minion HQ
 
-A status and diff view for your worktrees in VS Code. Open **Minion HQ** from the Activity Bar to see changes, test status, and running agents. Run CI and Git actions in the terminal; apart from each PR's Claude and Case controls, the panel has no steering buttons.
+A status and diff view for your worktrees in VS Code. Open **Minion HQ** from the Activity Bar to see changes, test status, and running agents. Run CI and Git actions in the terminal; apart from each PR's agent and Case controls, the panel has no steering buttons.
 
 For every repository / git worktree open in the workspace:
 
@@ -13,7 +13,7 @@ For every repository / git worktree open in the workspace:
 - **PR identity** — a `pr-N` row shows its three-word summary, prefixed with `#<case> - ` when a case is associated. Identity and readiness are read directly from CI state without command settings.
 - **PR readiness** — each PR shows the status reported by Kylie CI, including missing agent sign-off, outdated review, failed or outdated checks, WIP, blocked, ready to land, testing, and landed. Its tooltip contains check results, review details, and the responsible person’s next action. A passing test alone does not mean the PR is ready to land.
 - **Custom PR label** — use `ci label 606 "Waiting for Simon"` (replace `606` with your PR), then refresh Minion HQ. `ci label 606` clears it. The custom label appears before the separate agent-managed status, which retains its readiness, colour and action tooltip. This requires the Kylie CI label command.
-- **Claude per PR** — every PR row has a `✻` Claude control that opens the PR's session as `claude` in a VS Code terminal whose live title shows `◐` while Claude works and `✳` while it is idle or waiting for you. It focuses that terminal when it is open, even after its title changes; otherwise it resumes the newest Claude session `scripts/rename-session` titled `pr-N` (`claude --resume <id>`, in the folder the session started in, without a prompt, so it shows its last reply and runs no turn), or starts `claude` in the PR worktree, where your first prompt attaches the session to the PR. A session already running in another terminal is focused there rather than resumed twice. Codex threads are not opened. After VS Code restarts, every Claude session that ran in the window's terminals resumes in a new terminal, in the same order; a session you ended more than 30 seconds before the window closed, or started in the last seconds before you quit, does not come back. The `Minion HQ` output channel shows what was recorded and resumed. A terminal opened by an earlier release keeps its fixed `Claude pr-N` name until you exit Claude and reopen it from the PR's Claude control. Needs the `claude` CLI on PATH or in `~/.local/bin`.
+- **Claude per PR** — every PR row has a `✻` Claude control that opens the PR's session as `claude` in a VS Code terminal whose live title shows `◐` while Claude works and `✳` while it is idle or waiting for you. It focuses that terminal when it is open, even after its title changes; otherwise it resumes the newest Claude session `scripts/rename-session` titled `pr-N` (`claude --resume <id>`, in the folder the session started in, without a prompt, so it shows its last reply and runs no turn), or starts `claude` in the PR worktree, where your first prompt attaches the session to the PR. A session already running in another terminal is focused there rather than resumed twice. The separate Codex control opens Codex threads. After VS Code restarts, every Claude session that ran in the window's terminals resumes in a new terminal, in the same order; a session you ended more than 30 seconds before the window closed, or started in the last seconds before you quit, does not come back. The `Minion HQ` output channel shows what was recorded and resumed. A terminal opened by an earlier release keeps its fixed `Claude pr-N` name until you exit Claude and reopen it from the PR's Claude control. Needs the `claude` CLI on PATH or in `~/.local/bin`.
 - **New Claude session** — Ctrl+Shift+N (Cmd+Shift+N on a Mac), or `Minion HQ: New Claude Session` in the command palette, starts `claude` in a new terminal in the window's first folder, without a PR. In a terminal the key works only when `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`. Change the key in Keyboard Shortcuts (Ctrl+K Ctrl+S).
 - **Continue next PR** — Ctrl+Shift+J (Cmd+Shift+J on a Mac), or `Minion HQ: Continue Next PR without a Session` in the command palette, does what the Claude control of the first PR row from the top does whose PR is blocked or ready to land, is not postponed and has no Claude terminal and no agent at work. A wip PR is skipped, also when its session runs in the background. Each press opens the next such PR. In a terminal the key works only when `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.continueNext`.
 - **Opening a PR row** — a click that opens a PR row also shows its first Claude terminal, or, without one, does what the row's `✻` Claude control does. A click that collapses the row opens nothing.
@@ -30,6 +30,16 @@ Vendor discovery checks library subdirectories beneath `vendor`, `third_party`, 
 Use the resource-scoped `scmDiffStats.vendorLibraries` setting for other vendored directories: `[{"name":"Example","path":"assets/example"}]`. Paths are exact repository-relative directories without wildcards or trailing slashes. Keep local adapters outside declared vendor directories. These declarations apply to both compared revisions; automatic metadata is read separately at each revision. Unidentified files retain normal complexity scoring.
 
 The panel is a webview (custom HTML/CSS) — that is what allows colors and aligned columns, at the cost of the file-icon-theme glyphs a native tree would have.
+
+## Codex in Minion HQ
+
+Use the >_ control on a PR to open its Codex conversation. Land the Kylie
+support for `rename-session --codex-pr` first. From the command palette,
+search for `Minion HQ` and `Codex` to start in Kylie, Minion HQ or Business
+Operations, continue the next PR, or finish one eligible PR unattended.
+For a follow-up, focus the Codex PR terminal and choose Toggle Codex
+Continuation after Deployment. Keep the window and terminal open. Run
+the command again to cancel. See [Codex sessions](CONTRACT.md#codex-sessions).
 
 ## Install
 

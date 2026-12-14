@@ -1,0 +1,114 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+const id = '00000000-1111-2222-3333-444444444444';
+const repo = { pr: { serial: 7 }, repoPath: '/home/azrael/kylie-worktrees/pr-7' };
+
+function fixture(result) {
+  const calls = [], errors = [], terminals = [];
+  const window = {
+    createOutputChannel: () => ({ appendLine() {} }),
+    terminals, showErrorMessage: text => errors.push(text), showInformationMessage() {},
+    createTerminal: creationOptions => {
+      const t = { creationOptions, shown: [], show: bg => t.shown.push(bg) };
+      terminals.push(t);
+      window.activeTerminal = t;
+      return t;
+    }
+  };
+  const cp = { execFile: (file, args, opts, done) => {
+    calls.push([file, ...args]);
+    done(null, file === 'tmux' ? 'pr-7 0\npr-8 1\nunrelated 0\n' : JSON.stringify(result), '');
+  }};
+  const api = vm.runInNewContext(source + '\nagentExecutable = x => x; ({ StatsViewProvider, openCodex, restoreCodex, toggleCodexWait, deliverCodexWaits });', {
+    module: { exports: {} }, process, Buffer,
+    require: name => name === 'vscode' ? { window } : name === 'child_process' ? cp : require(name),
+  });
+  return { ...api, window, calls, errors, terminals };
+}
+
+test('two clicks and a later focus resume one thread without a new prompt', async () => {
+  const f = fixture({ thread: id });
+  await Promise.all([f.openCodex(repo), f.openCodex(repo)]);
+  await f.openCodex(repo);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.terminals.length, 1);
+  const { creationOptions: options, shown } = f.terminals[0];
+  assert.deepEqual([...options.shellArgs.slice(-3)], ['codex', 'resume', id]);
+  assert.equal(options.env.MINION_HQ_CODEX_PR, repo.repoPath);
+  assert.equal(shown.length, 2);
+});
+
+test('new thread receives the worktree and handoff, conflicting ownership refuses a launch', async () => {
+  const f = fixture({ thread: null });
+  await f.openCodex(repo);
+  const prompt = f.terminals[0].creationOptions.shellArgs.at(-1);
+  assert.match(prompt, /kylie-worktrees\/pr-7.*PR_7\/handoff.md/);
+  for (const result of [{error: 'Busy'}, {thread: '--last'}]) {
+    const bad = fixture(result);
+    await bad.openCodex(repo);
+    assert.equal(bad.terminals.length, 0);
+    assert.equal(bad.errors.length, 1);
+  }
+});
+
+test('restore attaches only detached Codex panes and keeps focus', async () => {
+  const f = fixture({});
+  await f.restoreCodex();
+  await f.restoreCodex();
+  assert.equal(f.terminals.length, 1);
+  assert.deepEqual([...f.terminals[0].creationOptions.shellArgs.slice(-3)], ['attach-session', '-t', '=pr-7']);
+  assert.deepEqual(f.terminals[0].shown, [true]);
+});
+
+test('a deployment of the selected PR releases its thread once, unless cancelled', async () => {
+  for (const cancel of [true, false]) {
+    const f = fixture({ thread: id });
+    await f.openCodex(repo);
+    await f.toggleCodexWait();
+    if (cancel) await f.toggleCodexWait();
+    const queued = () => f.calls.filter(c => c[1] === 'queue');
+    f.deliverCodexWaits([{pr:{serial:7,status:'landed'}},{pr:{serial:8,status:'deployed'}}]);
+    assert.equal(queued().length, 0);
+    for (let i = 0; i < 2; i++) f.deliverCodexWaits([{pr:{serial:7,status:'deployed'}}]);
+    assert.equal(queued().length, cancel ? 0 : 1);
+    if (!cancel) assert.deepEqual(queued()[0].slice(2, 5), ['--thread', id, '--resume']);
+  }
+});
+
+
+test('finish offers idle agent work only, then checks again after selection', async () => {
+  const f = fixture({ thread: id });
+  const provider = new f.StatsViewProvider();
+  const ready = { ...repo, ci: {agentNext:true}, pr: {serial:7, status:'wip'} };
+  provider.data.set(repo.repoPath, ready);
+  provider.data.set('waiting', { ...repo, ci: {agentNext:false} });
+  provider.data.set('later', { ...ready, postponed:true });
+  f.window.showQuickPick = items => {
+    assert.equal(items.length, 1);
+    provider.data.delete(repo.repoPath);
+    return items[0];
+  };
+  await provider.finishCodex();
+  assert.equal(f.terminals.length, 0);
+  provider.data.set(repo.repoPath, ready);
+  f.window.showQuickPick = items => items[0];
+  await provider.finishCodex();
+  assert.match(f.terminals[0].creationOptions.shellArgs.at(-1), /Finish this PR unattended/);
+});
+
+test('separate project sessions retain their launch folder and normal permissions', async () => {
+  const f = fixture({});
+  for (const cwd of ['/home/azrael/business-operations', '/home/azrael/vscode-minion-hq']) {
+    await f.openCodex(null, cwd);
+    const opts = f.terminals.at(-1).creationOptions;
+    assert.equal(opts.cwd, cwd);
+    assert.deepEqual([...opts.shellArgs.slice(-3)], ['codex', '-C', cwd]);
+    assert.equal(opts.env.MINION_HQ_CODEX_PR, undefined);
+  }
+  assert.equal(f.calls.length, 0);
+});

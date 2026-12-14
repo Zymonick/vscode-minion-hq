@@ -67,7 +67,7 @@ open. Opening a worktree row also opens its Vs master section, whatever state th
 section was left in. When the active terminal changes to a terminal of a PR
 row (see Terminals in rows), or the PR row of the active terminal appears, that
 row, its Vs master section and its header open once. A click that opens a PR
-row also shows its first Claude terminal, or, without one, does what its
+row also shows its first agent terminal, or, without one, does what its
 [Claude control](#claude-per-pr) does; a landed row without a Claude terminal
 opens nothing, and a click that collapses a row opens nothing. At the next change of
 the active terminal the row collapses again, and so does its header when this
@@ -271,13 +271,45 @@ migration. Git runs only on the click; the marker tooltip names the click.
 Minion HQ displays CI state without controls to create PRs, start previews,
 run tests, land, commit, push, or launch repair agents. Run those actions in
 the terminal. Legacy action messages and command settings do not enable them.
-Keep file and diff navigation, refresh, expansion, and Claude and Case per PR controls.
+Keep file and diff navigation, refresh, expansion, and agent and Case per PR controls.
 Use the existing refresh lifecycle; do not add polling or background jobs for
 readiness.
 
+## Codex sessions
+
+Each open PR without a Claude or Codex terminal also has a Codex control.
+Open sessions replace both controls. Opening a row prefers its open agent
+terminal. The Claude commands and the default for a row without a terminal
+stay the same. Continue Next PR with Codex uses the same order and skips
+both types of open session.
+
+On a Codex click, ask the landed Kylie session registry for the thread of
+the PR. Refuse an ownership conflict or a failed lookup. Resume by UUID
+without a prompt. For a first session give the worktree path and the same
+handoff and status checks as for Claude. Start in Kylie so that its trusted
+hooks apply and the terminal survives removal of the worktree. One pane
+per PR in the minion-codex tmux server survives a disconnect. At window
+restore, attach its detached panes without focus. A closed terminal
+detaches the pane. Exit Codex to end its session.
+
+New Codex Session starts in Kylie. The Minion HQ and Business Operations
+variants start in their own repositories. Each uses normal Codex permissions.
+If PATH and ~/.local/bin lack Codex, try the default numeric nvm major.
+Finish One PR with Codex lists only idle, unpostponed PRs whose next action
+belongs to the agent. Check eligibility again after selection. A single
+request asks the session to work until ready or blocked. It never starts
+the periodic queue or lands a PR.
+
+Toggle Codex Continuation after Deployment arms one follow-up in the
+active Codex PR terminal. It needs a recorded thread. Run again to cancel.
+Closing the window or terminal cancels the wait. Keep both open until the deployed marker
+confirms that the release contains the PR. Consume the request before
+queueing the prompt in the original thread. A failure requires a manual
+check. The window holds no timer or permanent wait record for this action.
+
 ## Claude per PR
 
-Every PR row with a worktree carries one Claude control while no Claude
+Every PR row with a worktree carries one Claude control while no Claude or Codex
 terminal of the PR is open (see Terminals in rows); other rows have none. It opens the
 PR's Claude session as the `claude` CLI in a VS Code terminal, never in the
 Claude Code chat panel. Do not assign a fixed terminal name: Claude's live

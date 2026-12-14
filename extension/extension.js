@@ -686,7 +686,7 @@ async function collectCi(repoPath, branch) {
     }
     details.push(...report.operator_steps.map((step) => 'Operator after landing: ' + step));
     return {
-      serial, state: report.status.split(':')[0].split(' (')[0].replace(/ /g, '-'),
+      serial, agentNext: report.next.startsWith('Agent:'), state: report.status.split(':')[0].split(' (')[0].replace(/ /g, '-'),
       statusLabel: report.status, customLabel: report.display_label || '', reason: details.join('\n'),
       checkLabel: report.checks, reviewLabel: report.review, conflicts: report.conflicts || [],
     };
@@ -1365,6 +1365,7 @@ function getHtml(nonce) {
   .agent { color: var(--vscode-charts-yellow, #d7ba7d); margin-left: 8px; font-size: .85em;
            animation: agentpulse 2s ease-in-out infinite; }
   @keyframes agentpulse { 50% { opacity: .4; } }
+  .codex { border: 0; padding: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; margin-left: 5px; flex: none; }
   .claude { color: var(--vscode-charts-orange, #d18616); margin-left: 8px; flex: none; opacity: .75; }
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
   .claude:hover, .case:hover, .pin:hover { opacity: 1; }
@@ -1772,7 +1773,9 @@ function render() {
       + '" title="' + esc(t.name + (t.fable ? ' · Fable' : '')) + '">' + esc(terminalMark(t.name)) + (t.fable ? FABLE_MARK : '') + '</span>').join('');
     // Each PR opens its Claude session in a VS Code terminal; while a Claude
     // terminal of the PR is open, its mark replaces the Claude control.
-    const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude) ? '<span class="claude" data-claude="' + esc(r.repoPath) + '" title="'
+    const codexHtml = r.pr && !r.landed && !isLandedStatus(r.pr.status) && !own.some(t => t.codex || t.claude)
+      ? '<span class="codex" role="button" tabindex="0" data-codex="' + esc(r.repoPath) + '" title="Open Codex for this PR" aria-label="Open Codex for this PR">&gt;_</span>' : '';
+    const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude || t.codex) ? '<span class="claude" data-claude="' + esc(r.repoPath) + '" title="'
       + esc('Claude: open the terminal for ' + r.name + ': show its session without a prompt, or start one') + '">✻</span>' : '';
     // A PR that ci case linked to a Kylie Case opens the Case in the browser.
     const caseNumber = r.pr && r.pr.caseNumber;
@@ -1800,7 +1803,7 @@ function render() {
     }
     const prName = r.pr && /^pr-\\d+$/.test(r.name) ? PR_PREFIX + esc(r.name.slice(3)) : esc(r.name);
     h += row(d, { hdr: true, twist: rc, name: prName, tag: behindHtml + prTag(r.pr, r.ci, r.repoPath), dim: repoDim,
-      btns: termHtml + claudeHtml + caseHtml + agentHtml + pinHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
+      btns: termHtml + claudeHtml + codexHtml + caseHtml + agentHtml + pinHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
       cls: own.some((t) => t.active) ? 'term-on' : '' });
     if (rc) continue;
 
@@ -1898,7 +1901,7 @@ const pinControl = (key, on) => '<span class="pin' + (on ? ' pin-on' : '') + '" 
 function openSession(repoPath) {
   const r = repos.find((o) => o.repoPath === repoPath);
   if (!r || !r.pr) return;
-  const own = terminals.find((t) => t.repoPath === repoPath && t.claude);
+  const own = terminals.find((t) => t.repoPath === repoPath && (t.claude || t.codex));
   if (own) vscode.postMessage({ type: 'terminal', key: own.key });
   else if (!r.landed) vscode.postMessage({ type: 'claude', repoPath });
 }
@@ -1913,10 +1916,21 @@ function terminalMark(name) {
   return m ? m[1] : '›_';
 }
 
+document.addEventListener('keydown', (event) => {
+  if (event.target.matches('.codex') && ['Enter', ' '].includes(event.key)) {
+    event.preventDefault();
+    event.target.click();
+  }
+});
 document.addEventListener('click', (ev) => {
   const claude = ev.target.closest('.claude');
   if (claude) {
     vscode.postMessage({ type: 'claude', repoPath: claude.dataset.claude });
+    return;
+  }
+  const codex = ev.target.closest('.codex');
+  if (codex?.dataset.codex) {
+    vscode.postMessage({ type: 'codex', repoPath: codex.dataset.codex });
     return;
   }
   const kase = ev.target.closest('.case');
@@ -2290,6 +2304,133 @@ function queueSummary(q, now) {
   return { head, items };
 }
 
+// Codex runs in a separate tmux server. The PR number identifies the pane
+// across a remote reconnect, even when the worktree has since been removed.
+const CODEX_SOCKET = 'minion-codex';
+const openingCodex = new Set();
+
+// The remote extension host can start before the shell initializes nvm.
+function codexExecutable() {
+  const installed = agentExecutable('codex');
+  if (installed) return installed;
+  const nvm = process.env.NVM_DIR || path.join(process.env.HOME || '', '.nvm');
+  try {
+    const major = fs.readFileSync(path.join(nvm, 'alias', 'default'), 'utf8').trim().replace(/^v/, '');
+    if (!/^[0-9]+$/.test(major)) return null;
+    const versions = path.join(nvm, 'versions', 'node');
+    for (const name of fs.readdirSync(versions).filter(v => /^v[0-9]+[.][0-9]+[.][0-9]+$/.test(v)
+      && v.startsWith('v' + major + '.')).sort((a, b) => b.localeCompare(a, 'en', {numeric: true}))) {
+      const file = path.join(versions, name, 'bin', 'codex');
+      try { fs.accessSync(file, fs.constants.X_OK); return file; } catch { /* next version */ }
+    }
+  } catch { /* no default nvm installation */ }
+  return null;
+}
+
+function codexTerminal(key) {
+  return vscode.window.terminals.find(t => !t.exitStatus && t.creationOptions?.env?.MINION_HQ_CODEX === key);
+}
+
+function codexPane(key, cwd, args, background = false) {
+  const tmux = agentExecutable('tmux');
+  if (!tmux) throw new Error('tmux is missing');
+  const pr = /^pr-[1-9]\d*$/.test(key);
+  const env = { MINION_HQ_CODEX: key };
+  if (pr) env.MINION_HQ_CODEX_PR = path.join(path.dirname(CI_DIR), key);
+  const name = 'Codex ' + (pr ? key : path.basename(cwd));
+  const shellArgs = ['-L', CODEX_SOCKET, ...args];
+  vscode.window.createTerminal({ name, cwd, env, shellPath: tmux, shellArgs, isTransient: true }).show(background);
+}
+
+async function restoreCodex() {
+  const tmux = agentExecutable('tmux');
+  if (!tmux) return;
+  const sessions = await readOut(tmux, ['-L', CODEX_SOCKET, 'list-sessions', '-F', '#{session_name} #{session_attached}']);
+  for (const row of (sessions || '').split('\n')) {
+    const key = /^(pr-[1-9]\d*|new-[a-f0-9]+) 0$/.exec(row)?.[1];
+    if (key && !codexTerminal(key) && !openingCodex.has(key)) {
+      codexPane(key, KYLIE, ['attach-session', '-t', '=' + key], true);
+    }
+  }
+}
+
+async function lookupCodex(serial) {
+  const raw = await readOut('python3', ['-B', path.join(KYLIE, 'scripts', 'rename-session'), '--codex-pr', String(serial)]);
+  if (!raw) throw new Error('Could not check the PR owner');
+  const result = JSON.parse(raw);
+  if (result.error) throw new Error(result.error);
+  if (result.thread !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(result.thread)) {
+    throw new Error('Invalid Codex thread');
+  }
+  return result.thread;
+}
+
+async function openCodex(repo, cwd = KYLIE, finish = false) {
+  const key = repo ? 'pr-' + repo.pr.serial : 'new-' + crypto.randomBytes(8).toString('hex');
+  const existing = codexTerminal(key);
+  if (existing) return existing.show();
+  if (openingCodex.has(key)) return;
+  openingCodex.add(key);
+  try {
+    const codex = codexExecutable();
+    if (!codex) throw new Error('Cannot find the Codex CLI');
+    const thread = repo && await lookupCodex(repo.pr.serial);
+    const args = thread ? ['resume', thread] : ['-C', cwd];
+    if (finish) {
+      args.push('Work in ' + repo.repoPath + '. Read its handoff and check the PR status and owner first. '
+        + 'Finish this PR unattended with kylie-ci through review and the final gate. Stop if already ready, '
+        + 'another owner is active, or Simon must decide. Record any new blocker. Never land, remove or deploy.');
+    } else if (repo && !thread) args.push(briefingPrompt(repo.pr.serial, 'Codex'));
+    // Keep the process in Kylie so that the trusted hooks work and landing
+    // the PR cannot remove the working directory of the terminal.
+    codexPane(key, cwd, ['new-session', '-A', '-s', key, '-c', cwd, '--', codex, ...args]);
+  } catch (error) {
+    vscode.window.showErrorMessage('Minion HQ: ' + error.message);
+  } finally {
+    openingCodex.delete(key);
+  }
+}
+
+// A user arms a one-shot follow-up for the open PR. Only the normal
+// deployment check can release it. Never infer success from worktree deletion.
+const deploymentWaits = new Map();
+
+async function toggleCodexWait() {
+  const key = vscode.window.activeTerminal?.creationOptions?.env?.MINION_HQ_CODEX;
+  if (!/^pr-[1-9]\d*$/.test(key)) return vscode.window.showInformationMessage('Focus a Minion HQ Codex PR terminal first.');
+  if (deploymentWaits.delete(key)) return vscode.window.showInformationMessage('Cancelled Codex continuation for ' + key);
+  try {
+    const thread = await lookupCodex(Number(key.slice(3)));
+    if (!thread) throw new Error('This PR has no recorded Codex thread yet');
+    deploymentWaits.set(key, thread);
+    vscode.window.showInformationMessage('Codex will continue ' + key + ' after deployment in this window. Run again to cancel.');
+  } catch (error) {
+    vscode.window.showErrorMessage('Minion HQ: ' + error.message);
+  }
+}
+
+function deliverCodexWaits(rows) {
+  for (const row of rows) {
+    if (row.pr?.status !== 'deployed') continue;
+    const key = 'pr-' + row.pr.serial;
+    const thread = deploymentWaits.get(key);
+    if (!thread) continue;
+    deploymentWaits.delete(key);
+    const message = key + ' landed and its deployment succeeded. Continue only its previously requested post-deployment work.';
+    const codex = codexExecutable();
+    if (!codex) {
+      vscode.window.showErrorMessage('Codex unavailable. Continue ' + key + ' manually.');
+      continue;
+    }
+    cp.execFile(codex, ['queue', '--thread', thread, '--resume', '--message', message], { cwd: KYLIE, timeout: 30000 },
+      (err, out, stderr) => {
+        if (err || /warn|failed|error/i.test(stderr || '')) {
+          vscode.window.showWarningMessage('Check the Codex queue for ' + key + '. Automatic continuation is unconfirmed.');
+        } else log('Codex continuation queued for ' + key);
+      });
+  }
+}
+
 // ── Claude per PR ───────────────────────────────────────────────────────────
 // Every PR row carries a Claude prompt: `claude` in a VS Code terminal.
 // scripts/rename-session records each agent session's PR title in
@@ -2450,8 +2591,9 @@ async function openClaude(repo) {
 // The first prompt of a new PR session, so that the click always shows what
 // the PR waits for, such as a PR that `ci postland` created.
 // A blocker that an agent owns is fixed at once instead of reported.
-function briefingPrompt(serial) {
-  return `PR ${serial} has no Claude session yet. Read docs/PR_${serial}/handoff.md if it exists, `
+function briefingPrompt(serial, agent = 'Claude') {
+  const scope = agent === 'Codex' ? 'Work in /home/azrael/kylie-worktrees/pr-' + serial + '. ' : '';
+  return scope + `PR ${serial} has no ${agent} session yet. Read docs/PR_${serial}/handoff.md if it exists, `
     + `else docs/PR_${serial}/spec_short.md and docs/PR_${serial}/prompts.md, and check its scripts/ci status. `
     + 'If the PR is blocked, the status names Agent as the owner of the blocker, and no ci postland or ci audit job '
     + 'still works in the PR, bring the PR to ready to land with the kylie-ci PR sequence. Ask me only for a step that needs me. '
@@ -3166,6 +3308,7 @@ class StatsViewProvider {
           publish();
         }
         if (await this.collectLanded(repos)) publish();
+        if (current() && deploymentWaits.size) deliverCodexWaits([...this.data.values(), ...this.landed.values()]);
 
         // Complexity can take much longer than Git status. Publish every basic row first.
         await collect(async (i) => {
@@ -3303,13 +3446,27 @@ class StatsViewProvider {
   // postponed, with no Claude terminal of the window and no agent at work in
   // it. A wip PR is left alone: its session works, also in the background.
   // Rows that the view did not show yet follow in repository order.
-  continueNextPr() {
-    const busy = new Set(this.terminals().filter((t) => t.claude).map((t) => t.repoPath));
+  continueNextPr(open = repo => this.claudeControl(repo)) {
+    const busy = new Set(this.terminals().filter((t) => t.claude || t.codex).map((t) => t.repoPath));
     const repo = [...new Set([...this.rowOrder, ...this.repos])].map((p) => this.data.get(p))
       .find((r) => r && r.pr && !r.postponed && /^(blocked|ready-to-land)$/.test(r.pr.status)
         && !busy.has(r.repoPath) && !this.agents[r.repoPath]?.length);
-    if (repo) return this.claudeControl(repo);
+    if (repo) return open(repo);
     vscode.window.showInformationMessage('Minion HQ: each blocked or ready-to-land PR that is not postponed has a session.');
+  }
+
+  async finishCodex() {
+    const eligible = r => r?.pr && !r.landed && !r.postponed && r.ci?.agentNext
+      && !['testing', 'landed', 'deployed', 'ready-to-land'].includes(r.pr.status)
+      && !this.agents[r.repoPath]?.length && !this.terminals().some(t => t.repoPath === r.repoPath && (t.claude || t.codex));
+    const items = [...this.data.values()].filter(eligible)
+      .map(repo => ({ label: repo.name, description: repo.pr.label, repo }));
+    if (!items.length) return vscode.window.showInformationMessage('No idle PR is available to finish.');
+    const item = await vscode.window.showQuickPick(items, { title: 'Finish one PR with Codex' });
+    if (!item) return;
+    const repo = this.data.get(item.repo.repoPath);
+    if (eligible(repo)) await openCodex(repo, KYLIE, true);
+    else vscode.window.showInformationMessage('This PR is no longer available to finish.');
   }
 
   // A row of the view: a repository, or a landed PR without a worktree.
@@ -3354,8 +3511,9 @@ class StatsViewProvider {
     const active = vscode.window.activeTerminal;
     return userTerminals().map((t) => {
       const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
-      const claude = runsClaude(t, look);
-      return { key, name: look.label, repoPath: terminalPr(t, look, prs), active: t === active, claude,
+      const codex = !!t.creationOptions?.env?.MINION_HQ_CODEX;
+      const claude = !codex && runsClaude(t, look);
+      return { key, name: look.label, repoPath: terminalPr(t, look, prs), active: t === active, claude, ...(codex ? { codex } : {}),
         fable: claude && /fable/i.test(terminalModel(t) || ''), pin: session ? SESSION_PIN + session.id : null };
     });
   }
@@ -3412,6 +3570,11 @@ class StatsViewProvider {
     } else if (m.type === 'order') {
       if (this.terminalList && Array.isArray(m.keys)) this.terminalList.order = m.keys.filter((k) => typeof k === 'string');
       if (Array.isArray(m.paths)) this.rowOrder = m.paths;
+    } else if (m.type === 'codex') {
+      const repo = this.row(m.repoPath);
+      if (repo?.pr && !repo.landed && !this.terminals().some(t => t.repoPath === m.repoPath && t.claude)) {
+        await openCodex(repo);
+      }
     } else if (m.type === 'claude') {
       const repo = this.row(m.repoPath);
       if (repo && repo.pr && !repo.landed) await this.claudeControl(repo);
@@ -3708,7 +3871,7 @@ function runsClaude(terminal, look) {
 function terminalPr(terminal, look, prs) {
   if (SHELL_TERMINALS.some((s) => s.name === terminal.name)) return null;
   const env = (terminal.creationOptions && terminal.creationOptions.env) || {};
-  const opened = env.MINION_HQ_CLAUDE_PR;
+  const opened = env.MINION_HQ_CLAUDE_PR || env.MINION_HQ_CODEX_PR;
   if (opened && prs.some((r) => r.repoPath === opened)) return opened;
   const m = /^[^\p{L}\p{N}]*(?:(?:claude|codex)\s+)?pr[- ]?(\d+)\b/iu.exec(look.label || '');
   const named = m && prs.find((r) => r.pr.serial === +m[1]);
@@ -3725,7 +3888,7 @@ function activate(context) {
   provider.store = context.globalState;
   context.subscriptions.push(...terminalList.commands(),
     vscode.window.onDidOpenTerminal(() => provider.pushTerminals()),
-    vscode.window.onDidCloseTerminal((t) => { terminalList.closed(t); provider.pushTerminals(); }),
+    vscode.window.onDidCloseTerminal((t) => { deploymentWaits.delete(t.creationOptions?.env?.MINION_HQ_CODEX); terminalList.closed(t); provider.pushTerminals(); }),
     vscode.window.onDidChangeActiveTerminal((t) => { terminalList.activeChanged(t); provider.pushTerminals(); }),
     { dispose: () => clearInterval(provider.terminalTimer) });
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('scmDiffStats', provider));
@@ -3733,6 +3896,12 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.loading', () => {}));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.refresh', () => provider.refresh()));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', newClaudeSession));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.finish', () => provider.finishCodex()));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.new', () => openCodex(null)));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.continueNext', () => provider.continueNextPr(openCodex)));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.wait', toggleCodexWait));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.minion', () => openCodex(null, '/home/azrael/vscode-minion-hq')));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.business', () => openCodex(null, '/home/azrael/business-operations')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.continueNext', () => provider.continueNextPr()));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.collapseAll', () => provider.setExpansion('collapse')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.expandAll', () => provider.setExpansion('expand')));
@@ -3874,6 +4043,7 @@ function activate(context) {
       for (const name of marked) log(`claude restore: ${name} is in a terminal that VS Code restored`);
       openShellTerminals();
       restoreClaudeSessions(restore, tmux, marked);
+      restoreCodex().catch(e => log('Codex restore: ' + e.message));
     });
   } else log('claude restore: another window restores');
   const attached = new Set(), activated = Date.now();

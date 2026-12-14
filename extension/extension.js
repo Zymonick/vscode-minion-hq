@@ -1764,8 +1764,10 @@ function render() {
       const byKind = {};
       for (const a of ag) byKind[a.kind] = (byKind[a.kind] || 0) + 1;
       const label = Object.entries(byKind).map(([k, n]) => (n > 1 ? k + ' ×' + n : k)).join(', ');
+      // ✳ as on an idle Claude terminal: each Codex thread of the PR waits for its next prompt
       agentHtml = '<span class="agent" title="agent session(s) working in this worktree: '
-        + esc(ag.map(a => a.kind + (a.name ? ' “' + a.name + '”' : '') + ' (pid ' + a.pid + ')').join(', ')) + '">● ' + esc(label) + '</span>';
+        + esc(ag.map(a => a.kind + (a.name ? ' “' + a.name + '”' : '') + ' (pid ' + a.pid + ')' + (a.waiting ? ' waits for a prompt' : '')).join(', '))
+        + '">' + (ag.every((a) => a.waiting) ? '✳ ' : '● ') + esc(label) + '</span>';
     }
     // A PR's terminals show their live mark; a click shows the terminal.
     const own = terminals.filter((t) => t.repoPath === r.repoPath);
@@ -2135,7 +2137,67 @@ function scanAgents(repoPaths, candidates = agentProcesses()) {
     }
     if (repo) (map[repo] = map[repo] || []).push({ pid: c.pid, kind: c.kind, name });
   }
+  // A Codex thread of a PR names its worktree, whatever folder Codex runs in.
+  for (const [repo, threads] of Object.entries(codexThreads(codexLogs(candidates), repoPaths))) {
+    map[repo] = (map[repo] || []).filter((a) => a.kind !== 'codex').concat(threads);
+  }
   return map;
+}
+
+// Codex keeps the log of each loaded thread open: the app server of a Codex
+// TUI, or a `codex exec` run itself. The file name ends with the thread id.
+const CODEX_LOG = /\/rollout-[^/]*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
+function codexLogs(candidates) {
+  const logs = new Map();
+  for (const c of candidates) {
+    if (c.kind !== 'codex') continue;
+    let fds = [];
+    try { fds = fs.readdirSync(`/proc/${c.pid}/fd`); } catch { continue; }
+    for (const fd of fds) {
+      try {
+        const file = fs.readlinkSync(`/proc/${c.pid}/fd/${fd}`);
+        if (CODEX_LOG.test(file) && !logs.has(file)) logs.set(file, c.pid);
+      } catch { /* the fd closed */ }
+    }
+  }
+  return logs;
+}
+
+// Kylie's `scripts/rename-session` records each session's title in
+// `.ci/session-titles/<id>`; a title that begins with `pr-N` names the PR.
+// A thread works while the last turn event of its log is a start.
+const CODEX_TURN = /"type":"event_msg","payload":\{"type":"(task_started|task_complete|turn_aborted)"/g;
+const codexTurns = new Map(); // log file → { size, working }: only new lines are read
+function codexThreads(logs, repoPaths, titles = path.join(CI_DIR, 'session-titles')) {
+  const map = {};
+  for (const [file, pid] of logs) {
+    let title;
+    try { title = fs.readFileSync(path.join(titles, CODEX_LOG.exec(file)[1]), 'utf8').trim(); } catch { continue; }
+    const pr = /^pr-(\d+)(?!\d)/.exec(title)?.[1];
+    const repo = pr && repoPaths.find((rp) => path.basename(rp) === 'pr-' + pr && path.dirname(rp) === path.dirname(CI_DIR));
+    if (repo) (map[repo] = map[repo] || []).push({ pid, kind: 'codex', name: title, waiting: !codexWorking(file) });
+  }
+  for (const file of codexTurns.keys()) if (!logs.has(file)) codexTurns.delete(file);
+  return map;
+}
+
+function codexWorking(file) {
+  let seen = codexTurns.get(file) || { size: 0, working: false };
+  try {
+    const size = fs.statSync(file).size;
+    if (size < seen.size) seen = { size: 0, working: false };
+    if (size > seen.size) {
+      const buf = Buffer.alloc(size - seen.size);
+      const fd = fs.openSync(file, 'r');
+      try { fs.readSync(fd, buf, 0, buf.length, seen.size); } finally { fs.closeSync(fd); }
+      const end = buf.lastIndexOf(10) + 1; // a partial last line waits for the next scan
+      let last = null;
+      for (const m of buf.toString('utf8', 0, end).matchAll(CODEX_TURN)) last = m[1];
+      seen = { size: seen.size + end, working: last ? last === 'task_started' : seen.working };
+    }
+  } catch { return false; }
+  codexTurns.set(file, seen);
+  return seen.working;
 }
 
 // ── Queue ───────────────────────────────────────────────────────────────────

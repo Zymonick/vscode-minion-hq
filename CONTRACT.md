@@ -558,6 +558,23 @@ session running and turns the process into `claude agents`, whose prompt
 starts a new session. Within one second, Minion HQ then closes that attach
 terminal. The `Minion HQ` output channel logs each opened and closed session.
 
+## Agents at work
+
+A PR row shows `●` and the kind of each agent at work in its worktree, such
+as `● claude` or `● codex ×2`; its tooltip names each session and process. An
+agent works in a worktree when its process runs in the worktree folder, or
+when the last 256 KB of its Claude transcript name that worktree most.
+
+A Codex thread marks its PR also when Codex runs in another folder, such as
+`/home/azrael/kylie` (Simon, 2026-12-14). Codex keeps the log of each loaded
+thread open, and the log's file name ends with the thread id. When Kylie's
+`.ci/session-titles/<thread id>` begins with `pr-N`, the thread belongs to the
+row of the worktree `pr-N` and replaces a Codex process in that worktree. The
+thread works while the last turn event of its log is `task_started`; after
+`task_complete` or `turn_aborted` it waits for a prompt. When each agent of a
+row waits, the row shows `✳` in place of `●`. Each scan reads only the lines
+that a log got since the last scan.
+
 ## Queue
 
 A `queue` section at the bottom of the view tells what the automatic work of

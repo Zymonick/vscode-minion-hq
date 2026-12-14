@@ -283,6 +283,17 @@ terminal. The Claude commands and the default for a row without a terminal
 stay the same. Continue Next PR with Codex uses the same order and skips
 both types of open session.
 
+The control of the agent that did not work last on the PR is grey; it stays
+clickable, and the tooltip of each control names the last agent and its time
+(Simon, 2026-12-14). A PR without a session keeps both controls bright. The
+sessions of a PR are those of the Claude click; an id with a marker in
+`.ci/codex-session-titles` is a Codex thread, whose log lies in
+`~/.codex/sessions` or `~/.codex/archived_sessions`. The time of a session is
+the newest timestamped line of its transcript or log, so a title line that
+Kylie adds to a Claude transcript at a status change does not count. Each
+refresh reads the session titles once and only the lines that a transcript or
+log got since the last refresh.
+
 On a Codex click, ask the landed Kylie session registry for the thread of
 the PR. Refuse an ownership conflict or a failed lookup. Resume by UUID
 without a prompt. For a first session give the worktree path and the same
@@ -357,8 +368,8 @@ sends no prompt other than this briefing and the `continue` of a
 [restored session](#claude-session-restore) whose last turn did not finish,
 and starts no CI run or agent work by itself. Clicking the
 control never toggles the row; the terminal that it shows opens the row as
-[Expansion](#expansion) describes. Look a PR's session up on click, never during
-refresh, polling, or agent scans.
+[Expansion](#expansion) describes. Look up the session to resume on click, never
+during refresh, polling, or agent scans.
 
 ## Claude session restore
 

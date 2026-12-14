@@ -1369,6 +1369,8 @@ function getHtml(nonce) {
   .claude { color: var(--vscode-charts-orange, #d18616); margin-left: 8px; flex: none; opacity: .75; }
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
   .claude:hover, .case:hover, .pin:hover { opacity: 1; }
+  .other-agent { color: var(--vscode-disabledForeground, #888); opacity: .5; }
+  .other-agent:hover { opacity: .8; }
   .pin { color: var(--vscode-icon-foreground); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .35; }
   .pin.pin-on { opacity: .9; }
   .term { margin-left: 8px; flex: none; padding: 0 3px; border-radius: 3px; opacity: .8; }
@@ -1775,10 +1777,16 @@ function render() {
       + '" title="' + esc(t.name + (t.fable ? ' · Fable' : '')) + '">' + esc(terminalMark(t.name)) + (t.fable ? FABLE_MARK : '') + '</span>').join('');
     // Each PR opens its Claude session in a VS Code terminal; while a Claude
     // terminal of the PR is open, its mark replaces the Claude control.
+    // The control of the agent that did not work last on the PR is grey (Simon, 2026-12-14).
+    const last = r.pr && r.pr.lastAgent;
+    const lastNote = last ? '. ' + (last.kind === 'codex' ? 'Codex' : 'Claude') + ' worked last on this PR, '
+      + new Date(last.at).toLocaleString('de-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const other = (kind) => (last && last.kind !== kind ? ' other-agent' : '');
     const codexHtml = r.pr && !r.landed && !isLandedStatus(r.pr.status) && !own.some(t => t.codex || t.claude)
-      ? '<span class="codex" role="button" tabindex="0" data-codex="' + esc(r.repoPath) + '" title="Open Codex for this PR" aria-label="Open Codex for this PR">&gt;_</span>' : '';
-    const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude || t.codex) ? '<span class="claude" data-claude="' + esc(r.repoPath) + '" title="'
-      + esc('Claude: open the terminal for ' + r.name + ': show its session without a prompt, or start one') + '">✻</span>' : '';
+      ? '<span class="codex' + other('codex') + '" role="button" tabindex="0" data-codex="' + esc(r.repoPath) + '" title="' + esc('Open Codex for this PR' + lastNote)
+      + '" aria-label="Open Codex for this PR">&gt;_</span>' : '';
+    const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude || t.codex) ? '<span class="claude' + other('claude') + '" data-claude="' + esc(r.repoPath) + '" title="'
+      + esc('Claude: open the terminal for ' + r.name + ': show its session without a prompt, or start one' + lastNote) + '">✻</span>' : '';
     // A PR that ci case linked to a Kylie Case opens the Case in the browser.
     const caseNumber = r.pr && r.pr.caseNumber;
     const caseHtml = caseNumber ? '<span class="case" data-case="' + esc(r.repoPath) + '" title="'
@@ -2198,6 +2206,78 @@ function codexWorking(file) {
   } catch { return false; }
   codexTurns.set(file, seen);
   return seen.working;
+}
+
+// The agent that worked last on each PR row, by its path: { kind, at }. A
+// session belongs to pr-N as on a Claude click; an id with a marker in
+// `.ci/codex-session-titles` is a Codex thread. Its time is the newest
+// timestamped line of its transcript or log: the title lines that Kylie adds
+// to a Claude transcript at a status change have none.
+function scanLastAgents(repoPaths, ciDir = CI_DIR, home = process.env.HOME || '') {
+  const titles = path.join(ciDir, 'session-titles');
+  let ids = [];
+  try { ids = fs.readdirSync(titles); } catch { return {}; }
+  const last = {};
+  for (const id of ids) {
+    const pr = /^pr-(\d+)(?!\d)/i.exec(readCiState(titles, id) || '')?.[1];
+    const repo = pr && repoPaths.find((rp) => rp === path.join(path.dirname(ciDir), 'pr-' + pr));
+    if (!repo) continue;
+    const kind = fs.existsSync(path.join(ciDir, 'codex-session-titles', id)) ? 'codex' : 'claude';
+    const at = lastActivity(sessionFile(id, kind, home));
+    if (at > (last[repo]?.at || 0)) last[repo] = { kind, at };
+  }
+  return last;
+}
+
+// A Claude transcript lies in a project directory, a Codex log under the
+// day folders of ~/.codex/sessions or in ~/.codex/archived_sessions. A found
+// file is kept; a miss is looked up again after a minute.
+const sessionFiles = new Map(); // id → path, or the time of the miss
+function sessionFile(id, kind, home) {
+  const known = sessionFiles.get(id);
+  if (typeof known === 'string') return known;
+  if (known && Date.now() - known < 60000) return null;
+  const file = kind === 'codex'
+    ? findFile(path.join(home, '.codex', 'sessions'), (n) => n.endsWith('-' + id + '.jsonl'), 3)
+      || findFile(path.join(home, '.codex', 'archived_sessions'), (n) => n.endsWith('-' + id + '.jsonl'), 0)
+    : findFile(path.join(home, '.claude', 'projects'), (n) => n === id + '.jsonl', 1);
+  sessionFiles.set(id, file || Date.now());
+  return file;
+}
+
+function findFile(dir, match, depth) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
+  for (const e of entries) {
+    const file = path.join(dir, e.name);
+    if (e.isFile() && match(e.name)) return file;
+    const found = e.isDirectory() && depth > 0 && findFile(file, match, depth - 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+// The first read takes the last MB of a file, each later read only the lines
+// added since.
+const activities = new Map(); // file → { size, at }
+function lastActivity(file) {
+  if (!file) return 0;
+  let seen = activities.get(file);
+  try {
+    const size = fs.statSync(file).size;
+    if (!seen || size < seen.size) seen = { size: Math.max(0, size - 1048576), at: 0 };
+    if (size > seen.size) {
+      const buf = Buffer.alloc(size - seen.size);
+      const fd = fs.openSync(file, 'r');
+      try { fs.readSync(fd, buf, 0, buf.length, seen.size); } finally { fs.closeSync(fd); }
+      const end = buf.lastIndexOf(10) + 1; // a partial last line waits for the next scan
+      let at = seen.at;
+      for (const m of buf.toString('utf8', 0, end).matchAll(/"timestamp":"([^"]+)"/g)) at = Math.max(at, Date.parse(m[1]) || 0);
+      seen = { size: seen.size + end, at };
+    }
+  } catch { return 0; }
+  activities.set(file, seen);
+  return seen.at;
 }
 
 // ── Queue ───────────────────────────────────────────────────────────────────
@@ -3321,6 +3401,7 @@ class StatsViewProvider {
         const repos = this.repos;
         const current = () => repos === this.repos;
         this.agents = scanAgents(repos);
+        const lastAgents = scanLastAgents(repos);
         const testing = scanTestingSerials(
           repos.filter((r) => /^pr-\d+$/.test(path.basename(r))));
         this.testing = [...testing].sort((a, b) => a - b);
@@ -3355,6 +3436,7 @@ class StatsViewProvider {
             log('collect: ' + repos[i] + ': ' + (e.stack || e.message));
             return null;
           });
+          if (results[i] && results[i].pr) results[i].pr.lastAgent = lastAgents[repos[i]] || null;
           const v = results[i] && results[i].vsMaster;
           const previous = this.data.get(repos[i])?.vsMaster;
           if (v && previous && v.headSha && v.headSha === previous.headSha && v.mergeBase === previous.mergeBase) {

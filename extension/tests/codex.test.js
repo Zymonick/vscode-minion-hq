@@ -8,13 +8,13 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8
 const id = '00000000-1111-2222-3333-444444444444';
 const repo = { pr: { serial: 7 }, repoPath: '/home/azrael/kylie-worktrees/pr-7' };
 
-function fixture(result) {
+function fixture(result, panes = () => '') {
   const calls = [], errors = [], terminals = [];
   const window = {
     createOutputChannel: () => ({ appendLine() {} }),
     terminals, showErrorMessage: text => errors.push(text), showInformationMessage() {},
     createTerminal: creationOptions => {
-      const t = { creationOptions, shown: [], show: bg => t.shown.push(bg) };
+      const t = { name: creationOptions.name, creationOptions, shown: [], show: bg => t.shown.push(bg) };
       terminals.push(t);
       window.activeTerminal = t;
       return t;
@@ -22,9 +22,10 @@ function fixture(result) {
   };
   const cp = { execFile: (file, args, opts, done) => {
     calls.push([file, ...args]);
+    if (args.includes('list-panes')) return done(null, panes());
     done(null, file === 'tmux' ? 'pr-7 0\npr-8 1\nunrelated 0\n' : JSON.stringify(result), '');
   }};
-  const api = vm.runInNewContext(source + '\nagentExecutable = x => x; ({ StatsViewProvider, openCodex, restoreCodex, toggleCodexWait, deliverCodexWaits });', {
+  const api = vm.runInNewContext(source + '\nagentExecutable = x => x; ({ TerminalList, StatsViewProvider, openCodex, restoreCodex, toggleCodexWait, deliverCodexWaits });', {
     module: { exports: {} }, process, Buffer,
     require: name => name === 'vscode' ? { window } : name === 'child_process' ? cp : require(name),
   });
@@ -115,6 +116,39 @@ test('each new Codex session focuses a fresh Kylie terminal without a PR or prom
     assert.deepEqual(shown, [false]);
   }
   assert.equal(f.calls.length, 0);
+});
+
+test('new and restored Codex terminals follow their own titles and activity on one socket', async () => {
+  let panes;
+  const f = fixture({}, () => panes);
+  await f.openCodex(null);
+  await f.openCodex(null);
+  await f.restoreCodex();
+  const [first, second] = f.terminals.map(t => t.creationOptions.env.MINION_HQ_CODEX);
+  const provider = new f.StatsViewProvider();
+  provider.data.set(repo.repoPath, repo);
+  const list = new f.TerminalList();
+  provider.terminalList = list;
+  const names = () => Array.from(provider.terminals(), t => t.name);
+  assert.deepEqual(names(), ['Codex kylie', 'Codex kylie', 'Codex pr-7']);
+  panes = [
+    'pr-7\t%0\t11\t/home/azrael/kylie\t✳ pr-7 review',
+    second + '\t%4\t11\t/home/azrael/kylie\tFix titles | kylie',
+    first + '\t%3\t11\t/home/azrael/kylie\t⠹ Add two slides | kylie',
+  ].join('\n');
+  await new Promise(done => list.readPanes(done));
+  assert.deepEqual(f.calls.map(c => c.slice(0, 4)), [
+    ['tmux', '-L', 'minion-codex', 'list-sessions'],
+    ['tmux', '-L', 'minion-codex', 'list-panes'],
+  ]);
+  assert.deepEqual(names(), ['⠹ Add two slides | kylie', '✳ Fix titles | kylie', '✳ pr-7 review']);
+  assert.equal(provider.terminals()[2].repoPath, repo.repoPath);
+  assert.ok(provider.terminals().every(t => t.codex && !t.claude));
+  assert.equal(list.idle(f.terminals[0]), false);
+  panes = panes.replace('⠹ ', '');
+  await new Promise(done => list.readPanes(done));
+  assert.equal(names()[0], '✳ Add two slides | kylie');
+  assert.equal(list.idle(f.terminals[0]), true);
 });
 
 test('separate project sessions retain their launch folder and normal permissions', async () => {

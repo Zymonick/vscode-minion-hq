@@ -493,7 +493,7 @@ collapsible `terminals (N)` group, each in a row with its label. A click on a
 mark or a terminal row shows the terminal and gives it focus. The active
 terminal's mark has an outline, and its PR row or terminal row is highlighted.
 A terminal is idle unless its label starts with `◐`–`◓`, a Braille spinner,
-`⏳` or `⏰`: Claude works, works in the background, or holds a kylie-waits
+`⏳` or `⏰`. The agent works, works in the background, or holds a kylie-waits
 wait. Minion HQ reads the tmux pane titles before each choice below. When the
 active terminal closes, Minion HQ shows the idle terminal of the next row
 below and gives it focus, or of the nearest row above when no row below has
@@ -507,9 +507,14 @@ terminal that shows a tmux pane has the pane's title and folder instead: VS
 Code names a terminal that it restored after its process, or not at all, until
 a title with «Claude Code» arrives, and a tmux server without `set-titles`
 sends no title. Such a terminal is a claude tmux session that the agent scan
-finds below the terminal's process, or a pane that the terminal's own process
-attaches with `tmux attach-session` on any socket, read from its `/proc`
-command line. VS Code reports no name change to extensions, so a visible
+finds below the terminal's process, a Codex session that Minion HQ opens or
+restores, or a pane that the terminal's own process attaches with
+`tmux attach-session` on any socket, read from its `/proc` command line.
+Minion HQ uses `MINION_HQ_CODEX` to find the exact session on the
+`minion-codex` socket, also for a new terminal that runs `tmux new-session -A`.
+The row keeps the terminal name until the pane supplies a title. It shows
+the Codex spinner at work and one `✳` before the title at idle.
+VS Code reports no name change to extensions, so a visible
 Minion HQ view compares the terminals and reads these panes with one `tmux
 list-panes -a` for each socket each second, and posts only a change; a read
 that still runs skips the next one. A hidden view runs no timer.

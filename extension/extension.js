@@ -3913,10 +3913,11 @@ class TerminalList {
     });
   }
 
-  // The tmux pane that a terminal shows: the claude tmux session that the agent
-  // scan found below its process, or the pane that its own process attaches on
-  // any socket, as after VS Code restored it. Null for another terminal.
   paneOf(terminal) {
+    // New Codex terminals run new-session -A, which tmuxAttachOf cannot see.
+    // Both new and restored terminals have the exact session key.
+    const codex = terminal.creationOptions?.env?.MINION_HQ_CODEX;
+    if (codex) return { socket: ['-L', CODEX_SOCKET], target: '=' + codex };
     const session = tmuxTerminals.get(terminal);
     if (session) return { socket: ['-L', 'claude'], target: '=' + session };
     const pid = this.pids.get(terminal);
@@ -3939,6 +3940,9 @@ class TerminalList {
     const pane = shown && this.panes.get(shown.socket.join(' ') + '\n' + shown.target);
     const pid = this.pids.get(terminal);
     let label = (pane && pane.title) || terminal.name, cwd = (pane && pane.cwd) || '';
+    // Codex drops its spinner when idle. Leave the launch name alone until a title arrives.
+    if (pane?.title && terminal.creationOptions?.env?.MINION_HQ_CODEX
+        && !BUSY_TITLE.test(label) && !label.startsWith('✳')) label = '✳ ' + label;
     if (pid) {
       if (!cwd) try { cwd = fs.readlinkSync(`/proc/${pid}/cwd`); } catch {}
       if (!label) try { label = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch {}
@@ -3999,8 +4003,8 @@ class TerminalList {
 // tmux session, or its label is Claude's title, which starts with ✳ while
 // Claude is idle and with a spinner glyph while it works.
 const CLAUDE_TITLE = /^\s*(?:[✳◐-◓⠀-⣿]|claude\b)/iu;
-// The title of a session that is not idle: Claude's spinner while it works, the
-// kylie-waits ⏳ while it works in the background and ⏰ while it holds a wait.
+// Claude and Codex show a spinner while they work. kylie-waits shows
+// ⏳ for work in the background and ⏰ for a wait.
 const BUSY_TITLE = /^\s*[◐-◓⠀-⣿⏳⏰]/u;
 
 function runsClaude(terminal, look) {

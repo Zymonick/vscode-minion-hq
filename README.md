@@ -33,6 +33,9 @@ The panel is a webview (custom HTML/CSS) — that is what allows colors and alig
 
 ## Codex in Minion HQ
 
+Press Ctrl+K (Cmd+K on a Mac), release both keys, then press N.
+This runs `Minion HQ: New Codex Session` and focuses a new terminal in Kylie.
+
 Use the >_ control on a PR to open its Codex conversation. Land the Kylie
 support for `rename-session --codex-pr` first. From the command palette,
 search for `Minion HQ` and `Codex` to start in Kylie, Minion HQ or Business

@@ -303,8 +303,13 @@ per PR in the minion-codex tmux server survives a disconnect. At window
 restore, attach its detached panes without focus. A closed terminal
 detaches the pane. Exit Codex to end its session.
 
-New Codex Session starts in Kylie. The Minion HQ and Business Operations
-variants start in their own repositories. Each uses normal Codex permissions.
+Ctrl+K then N (Cmd+K then N on a Mac) runs New Codex Session anywhere in
+the window. Release the modifier before N. In the terminal, the shortcut
+uses the default `terminal.integrated.allowChords` setting. Each use opens
+and focuses a new Codex terminal in Kylie without a PR or a prompt.
+
+The Minion HQ and Business Operations variants start in their own
+repositories. Each command uses normal Codex permissions.
 If PATH and ~/.local/bin lack Codex, try the default numeric nvm major.
 Finish One PR with Codex lists only idle, unpostponed PRs whose next action
 belongs to the agent. Check eligibility again after selection. A single

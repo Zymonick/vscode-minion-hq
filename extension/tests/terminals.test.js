@@ -217,9 +217,12 @@ test('the manifest has no Terminals view, keeps the cycling keys, the new-sessio
     ['ctrl+pagedown', 'scmDiffStats.terminal.focusNext', 'terminalFocus && !terminalEditorFocus'],
     ['ctrl+pageup', 'scmDiffStats.terminal.focusPrevious', 'terminalFocus && !terminalEditorFocus'],
     ['ctrl+shift+n', 'scmDiffStats.claude.new', undefined],
+    ['ctrl+k n', 'scmDiffStats.codex.new', undefined],
     ['ctrl+shift+j', 'scmDiffStats.claude.continueNext', undefined],
     ['shift+enter', 'workbench.action.terminal.sendSequence', 'terminalFocus'],
   ]);
-  assert.deepEqual(manifest.keybindings[4].args, { text: '\u001b\r' }, 'Shift+Enter sends the bytes of Alt+Enter');
+  const shortcut = (key) => manifest.keybindings.find((binding) => binding.key === key);
+  assert.equal(shortcut('ctrl+k n').mac, 'cmd+k n');
+  assert.deepEqual(shortcut('shift+enter').args, { text: '\u001b\r' }, 'Shift+Enter sends the bytes of Alt+Enter');
   assert.equal(manifest.configurationDefaults['terminal.integrated.tabs.enabled'], false);
 });

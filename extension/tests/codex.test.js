@@ -101,6 +101,22 @@ test('finish offers idle agent work only, then checks again after selection', as
   assert.match(f.terminals[0].creationOptions.shellArgs.at(-1), /Finish this PR unattended/);
 });
 
+test('each new Codex session focuses a fresh Kylie terminal without a PR or prompt', async () => {
+  const f = fixture({});
+  await f.openCodex(null);
+  await f.openCodex(null);
+  assert.equal(f.terminals.length, 2);
+  const [first, second] = f.terminals;
+  assert.notEqual(first.creationOptions.env.MINION_HQ_CODEX, second.creationOptions.env.MINION_HQ_CODEX);
+  for (const { creationOptions: opts, shown } of f.terminals) {
+    assert.equal(opts.cwd, '/home/azrael/kylie');
+    assert.deepEqual([...opts.shellArgs.slice(-3)], ['codex', '-C', opts.cwd]);
+    assert.equal(opts.env.MINION_HQ_CODEX_PR, undefined);
+    assert.deepEqual(shown, [false]);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
 test('separate project sessions retain their launch folder and normal permissions', async () => {
   const f = fixture({});
   for (const cwd of ['/home/azrael/business-operations', '/home/azrael/vscode-minion-hq']) {

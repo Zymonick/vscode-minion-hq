@@ -143,6 +143,14 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
   receive({ data: { type: 'terminals', terminals: [{ key: '1', name: 'bash local', repoPath: null, active: true }] } });
   assert.match(root.innerHTML, /<div class="row  term-on" [^>]*data-act="x\|1">/);
   assert.doesNotMatch(root.innerHTML, /class="term/);
+
+  f.vscode.window.terminals.push(f.terminal('✳ pr-7 review'), f.terminal('Codex', { MINION_HQ_CODEX: 'new-1' }));
+  f.provider.terminalList.panes.set('-L minion-codex\n=new-1', { title: 'pr-7 fix' });
+  receive({ data: { type: 'data', repos: [row('/w/pr-7', { serial: 7, status: 'wip' })],
+    terminals: f.provider.terminals(), agents: { '/w/pr-7': [{ kind: 'codex', pid: 7, waiting: true }] } } });
+  assert.match(root.innerHTML, /title="✳ pr-7 review">✳<\/span>/);
+  assert.match(root.innerHTML, /title="◆ pr-7 fix">◆<\/span>/);
+  assert.match(root.innerHTML, /class="agent" [^>]*>◆ codex<\/span>/);
 });
 
 test('a terminal whose Claude session runs on Fable carries the Fable mark in its PR row and in its terminal row', () => {

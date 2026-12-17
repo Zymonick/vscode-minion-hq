@@ -221,7 +221,8 @@ test('a Codex PR wait follows the target and ends with the helper', t => {
   assert.equal(list.idle(terminals[0]), false);
   fs.writeFileSync(path.join(target,'status_ready'), '');
   scan([wait([script, 'pr-1752'])]);
-  assert.deepEqual(marks(), ['✳','⠙']);
+  assert.equal(list.look(terminals[0]).label, '◆ ' + pane.title.slice(2));
+  assert.deepEqual(marks(), ['◆','⠙']);
   assert.equal(list.idle(terminals[0]), true);
   fs.unlinkSync(path.join(target,'status_ready'));
   fs.writeFileSync(env, 'CODEX_THREAD_ID=' + ids[1] + '\0');
@@ -238,5 +239,5 @@ test('a Codex PR wait follows the target and ends with the helper', t => {
   assert.deepEqual(marks(), ['⠙','⠙'], 'work continues after landing');
   second.title = 'Assess PR-1752 deployment safety | kylie';
   scan([wait([script, '1752'])], false);
-  assert.deepEqual(marks(), ['⠙','✳'], 'idle after cancellation even before the next process scan');
+  assert.deepEqual(marks(), ['⠙','◆'], 'idle after cancellation even before the next process scan');
 });

@@ -35,9 +35,10 @@ The panel is a webview (custom HTML/CSS) — that is what allows colors and alig
 
 Press Ctrl+Shift+C (Cmd+Shift+C on a Mac) to run `Minion HQ: New Codex Session`.
 It focuses a new terminal in Kylie. With text selected in a terminal, the keys still copy.
-Each Codex row shows its live title with a spinner while Codex works and `✳` when idle.
+Each Codex row shows its live title with a spinner while Codex works and `◆` when idle.
+The same marks appear on PR rows. Idle Claude sessions keep `✳`.
 In Kylie, type `$wait 1752` to wait for PR 1752. Minion HQ shows `⏰` until
-the PR is ready to land, then `✳` so you can reach the terminal with the
+the PR is ready to land, then `◆` so you can reach the terminal with the
 idle terminal keys. Keep Codex open. The task resumes after the land.
 
 The **Prompts** view in the secondary side bar follows the active Minion HQ

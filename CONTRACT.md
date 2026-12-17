@@ -570,11 +570,12 @@ restores, or a pane that the terminal's own process attaches with
 Minion HQ uses `MINION_HQ_CODEX` to find the exact session on the
 `minion-codex` socket, also for a new terminal that runs `tmux new-session -A`.
 The row keeps the terminal name until the pane supplies a title. It shows
-the Codex spinner at work and one `✳` before the title at idle.
+the Codex spinner at work and one `◆` before the title at idle. A Codex
+title that starts with `✳` or `◆` shows only one `◆`. Claude keeps `✳`.
 
 While a Codex terminal runs Kylie's `$wait N`, its mark replaces the spinner
-with `⏰`. As in Claude, a `status_ready` marker on the target PR changes the
-mark to `✳` so the idle terminal keys reach it. The helper still waits for
+with `⏰`. A `status_ready` marker on the target PR changes the Codex mark
+to `◆` so the idle terminal keys reach it. The helper still waits for
 the land. When the helper exits, the pane title controls the mark again.
 The existing agent scan matches the live wait script and its `CODEX_THREAD_ID`
 to a loaded thread. Use the pane process for a dedicated thread. On a shared
@@ -664,9 +665,9 @@ thread open, and the log's file name ends with the thread id. When Kylie's
 `.ci/session-titles/<thread id>` begins with `pr-N`, the thread belongs to the
 row of the worktree `pr-N` and replaces a Codex process in that worktree. The
 thread works while the last turn event of its log is `task_started`; after
-`task_complete` or `turn_aborted` it waits for a prompt. When each agent of a
-row waits, the row shows `✳` in place of `●`. Each scan reads only the lines
-that a log got since the last scan.
+`task_complete` or `turn_aborted` it waits for a prompt. When all agents on a
+row are idle Codex threads, the row shows `◆` in place of `●`. Each scan
+reads only the lines that a log got since the last scan.
 
 ## Queue
 

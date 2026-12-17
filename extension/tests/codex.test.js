@@ -141,13 +141,13 @@ test('new and restored Codex terminals follow their own titles and activity on o
     ['tmux', '-L', 'minion-codex', 'list-sessions'],
     ['tmux', '-L', 'minion-codex', 'list-panes'],
   ]);
-  assert.deepEqual(names(), ['⠹ Add two slides | kylie', '✳ Fix titles | kylie', '✳ pr-7 review']);
+  assert.deepEqual(names(), ['⠹ Add two slides | kylie', '◆ Fix titles | kylie', '◆ pr-7 review']);
   assert.equal(provider.terminals()[2].repoPath, repo.repoPath);
   assert.ok(provider.terminals().every(t => t.codex && !t.claude));
   assert.equal(list.idle(f.terminals[0]), false);
-  panes = panes.replace('⠹ ', '');
+  panes = panes.replace('⠹ ', '').replace('Fix titles', '◆ Fix titles');
   await new Promise(done => list.readPanes(done));
-  assert.equal(names()[0], '✳ Add two slides | kylie');
+  assert.deepEqual(names(), ['◆ Add two slides | kylie', '◆ Fix titles | kylie', '◆ pr-7 review']);
   assert.equal(list.idle(f.terminals[0]), true);
 });
 

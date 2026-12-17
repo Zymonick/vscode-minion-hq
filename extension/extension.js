@@ -1766,10 +1766,10 @@ function render() {
       const byKind = {};
       for (const a of ag) byKind[a.kind] = (byKind[a.kind] || 0) + 1;
       const label = Object.entries(byKind).map(([k, n]) => (n > 1 ? k + ' ×' + n : k)).join(', ');
-      // ✳ as on an idle Claude terminal: each Codex thread of the PR waits for its next prompt
+      // Only Codex threads report when they wait for a prompt.
       agentHtml = '<span class="agent" title="agent session(s) working in this worktree: '
         + esc(ag.map(a => a.kind + (a.name ? ' “' + a.name + '”' : '') + ' (pid ' + a.pid + ')' + (a.waiting ? ' waits for a prompt' : '')).join(', '))
-        + '">' + (ag.every((a) => a.waiting) ? '✳ ' : '● ') + esc(label) + '</span>';
+        + '">' + (ag.every((a) => a.waiting) ? '${CODEX_IDLE} ' : '● ') + esc(label) + '</span>';
     }
     // A PR's terminals show their live mark; a click shows the terminal.
     const own = terminals.filter((t) => t.repoPath === r.repoPath);
@@ -2114,7 +2114,7 @@ function codexWait(cmd, environ, worktrees = path.dirname(CI_DIR)) {
     const id = /(?:^|\0)CODEX_THREAD_ID=([^\0]+)/.exec(fs.readFileSync(environ, 'utf8'))?.[1];
     if (!id) return null;
     const files = fs.readdirSync(path.join(worktrees, 'pr-' + serial));
-    return [id, files.some(f => /^status_ready(?:-[a-z0-9._-]+)?$/.test(f)) ? '✳' : '⏰'];
+    return [id, files.some(f => /^status_ready(?:-[a-z0-9._-]+)?$/.test(f)) ? CODEX_IDLE : '⏰'];
   } catch { return null; } // the process or target has gone
 }
 
@@ -2907,6 +2907,7 @@ class Prompts {
 }
 
 const CODEX_SOCKET = 'minion-codex';
+const CODEX_IDLE = '◆';
 const openingCodex = new Set();
 
 // The remote extension host can start before the shell initializes nvm.
@@ -4508,7 +4509,9 @@ class TerminalList {
         const mark = this.waitMarks.get(key);
         if (mark) label = mark + label.slice(1);
       }
-      if (!BUSY_TITLE.test(label) && !label.startsWith('✳')) label = '✳ ' + label;
+      if (!BUSY_TITLE.test(label) && !label.startsWith(CODEX_IDLE)) {
+        label = CODEX_IDLE + ' ' + label.replace(/^✳\s*/, '');
+      }
     }
     if (pid) {
       if (!cwd) try { cwd = fs.readlinkSync(`/proc/${pid}/cwd`); } catch {}

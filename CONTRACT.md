@@ -55,6 +55,9 @@ choice is kept in the extension's global state on this machine.
 
 ## Loading
 
+At activation, the side bar shows the Minion HQ view. The keyboard focus
+stays where VS Code put it.
+
 While a repository without a row is read, the view title shows a spinning
 loading icon to the left of its buttons. Refreshes of shown rows, including
 the periodic poll, show no loading indicator. The row list shows no loading

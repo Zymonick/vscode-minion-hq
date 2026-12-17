@@ -48,11 +48,11 @@ function harness(childProcess = cp) {
     EventEmitter: class { event() {} fire() {} dispose() {} },
     commands: {
       registerCommand: disposable,
-      // Only editor and window commands; the loading context key is not an open.
+      // Only editor and window commands; context keys and the startup view are no open.
       executeCommand: async (...args) => {
         if (args[0] === 'vscode.getEditorLayout') return layout;
         if (args[0] === 'workbench.action.newEmptyEditorWindow') groups.push({ viewColumn: groups.length + 1 });
-        if (args[0] !== 'setContext') commands.push(args);
+        if (args[0] !== 'setContext' && args[0] !== 'scmDiffStats.focus') commands.push(args);
       },
     },
     window: {

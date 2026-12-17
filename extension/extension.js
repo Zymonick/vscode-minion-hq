@@ -4599,6 +4599,7 @@ function activate(context) {
   provider.store = context.globalState;
   const prompts = registerTerminals(context, provider);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('scmDiffStats', provider));
+  vscode.commands.executeCommand('scmDiffStats.focus', { preserveFocus: true });
   vscode.commands.executeCommand('setContext', 'scmDiffStats.loading', provider.loading);
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.loading', () => {}));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.refresh', () => provider.refresh()));

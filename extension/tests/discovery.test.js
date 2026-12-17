@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function start(groups, initial, { deferred = false, excluded = [] } = {}) {
-  const calls = [], pending = [], intervals = [];
+  const calls = [], pending = [], intervals = [], commands = [];
   let provider, opened;
   const disposable = () => ({ dispose() {} });
   const repo = (file) => ({ rootUri: { fsPath: file }, state: { onDidChange: disposable } });
@@ -19,7 +19,7 @@ function start(groups, initial, { deferred = false, excluded = [] } = {}) {
   };
   const vscode = {
     EventEmitter: class { fire() {} dispose() {} event() {} },
-    commands: { registerCommand: disposable, executeCommand: async () => {} },
+    commands: { registerCommand: disposable, executeCommand: async (...args) => { commands.push(args); } },
     window: {
       terminals: [],
       createOutputChannel: () => ({ appendLine() {} }),
@@ -66,7 +66,7 @@ function start(groups, initial, { deferred = false, excluded = [] } = {}) {
   });
   activate({ subscriptions: [], workspaceState: { get: (key, value) => value, update: async () => {} } });
   return {
-    calls, pending, provider: () => provider,
+    calls, pending, commands, provider: () => provider,
     open(file) { const value = repo(file); api.repositories.push(value); opened(value); },
     poll() { intervals.find((timer) => timer.ms === 15000).callback(); },
   };
@@ -78,6 +78,13 @@ async function drain(work) {
     while (work.pending.length) { work.pending.shift()(); }
   }
 }
+
+test('activation shows the Minion HQ view without taking focus', () => {
+  const work = start([['/project/main']], ['/project/main']);
+  const shown = work.commands.filter(([command]) => command === 'scmDiffStats.focus');
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0][1].preserveFocus, true);
+});
 
 test('discovery queries each shared worktree list once and keeps independent repositories', async () => {
   const siblings = Array.from({ length: 47 }, (_, i) => '/project/pr-' + i);

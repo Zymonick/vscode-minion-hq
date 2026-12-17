@@ -11,7 +11,7 @@ const vscode = {
   window: { createOutputChannel: () => ({ appendLine() {} }) },
   workspace: { getConfiguration: () => ({ get: () => '' }) },
 };
-const api = vm.runInNewContext(source + '\n({ codexLogs, codexThreads });', {
+const api = vm.runInNewContext(source + '\n({ codexLogs, codexThreads, scanAgents });', {
   module: { exports: {} }, Buffer, setTimeout, clearTimeout, process,
   require: (name) => (name === 'vscode' ? vscode : require(name)),
 });
@@ -60,6 +60,23 @@ test('a loaded Codex thread of a PR marks the PR while its turn runs, then waits
     assert.deepEqual(plain(api.codexThreads(logs, [PR], path.join(dir, 'titles'))), {}, 'a PR without a row has no mark');
   } finally {
     fds.forEach((fd) => fs.closeSync(fd));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an app server without a loaded thread is no agent at work', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-threads-'));
+  const fd = fs.openSync(thread(dir, '01a2a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b', null), 'r');
+  try {
+    const helper = { pid: 999990001, ppid: 1, kind: 'codex', cwd: PR, server: true };
+    const tui = { pid: 999990002, ppid: 1, kind: 'codex', cwd: OTHER + '/env', server: false };
+    assert.deepEqual(plain(api.scanAgents([PR, OTHER], [helper, tui])),
+      { [OTHER]: [{ pid: 999990002, kind: 'codex', name: '' }] });
+    // The test process holds a thread log open, as a working app server does.
+    const working = { pid: process.pid, ppid: 1, kind: 'codex', cwd: PR, server: true };
+    assert.deepEqual(plain(api.scanAgents([PR], [working])), { [PR]: [{ pid: process.pid, kind: 'codex', name: '' }] });
+  } finally {
+    fs.closeSync(fd);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

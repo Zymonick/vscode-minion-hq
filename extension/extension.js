@@ -2131,8 +2131,12 @@ function scanAgents(repoPaths, candidates = agentProcesses()) {
   const map = {};
   // one session = one badge: drop children whose parent is itself an agent process
   const agentPids = new Set(candidates.map((c) => c.pid));
+  const logs = codexLogs(candidates);
+  // An app server without a loaded thread, such as the helper that a Codex
+  // review leaves behind after its Claude session ends, does not work.
+  const loaded = new Set(logs.values());
   for (const c of candidates) {
-    if (agentPids.has(c.ppid)) continue;
+    if (agentPids.has(c.ppid) || (c.server && !loaded.has(c.pid))) continue;
     let repo = null, name = '';
     if (c.kind === 'claude') {
       const s = claudeSessionRepo(c, repoPaths);
@@ -2146,7 +2150,7 @@ function scanAgents(repoPaths, candidates = agentProcesses()) {
     if (repo) (map[repo] = map[repo] || []).push({ pid: c.pid, kind: c.kind, name });
   }
   // A Codex thread of a PR names its worktree, whatever folder Codex runs in.
-  for (const [repo, threads] of Object.entries(codexThreads(codexLogs(candidates), repoPaths))) {
+  for (const [repo, threads] of Object.entries(codexThreads(logs, repoPaths))) {
     map[repo] = (map[repo] || []).filter((a) => a.kind !== 'codex').concat(threads);
   }
   return map;

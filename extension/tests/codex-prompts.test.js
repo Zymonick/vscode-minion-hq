@@ -13,7 +13,7 @@ const record = payload => JSON.stringify({type:'event_msg', timestamp:'2026-12-1
 const user = (text, turn_id, extra=[]) => record({type:'item_completed', turn_id,
   item:{type:'UserMessage',content:[{type:'text',text}, ...extra]}});
 
-function fixture(t) {
+function fixture(t, clock = Date) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-prompts-'));
   t.after(() => fs.rmSync(home, {recursive:true, force:true}));
   const files = ids.map(id => path.join(home, 'rollout-2026-12-17-' + id + '.jsonl'));
@@ -23,7 +23,7 @@ function fixture(t) {
     commands: { async executeCommand(...args) { commands.push(plain(args)); } },
   };
   const context = {
-    module: {exports:{}}, Buffer, process:{env:{CODEX_HOME:home}},
+    module: {exports:{}}, Buffer, Date:clock, process:{env:{CODEX_HOME:home}},
     require: name => name === 'vscode' ? vscode : require(name),
     setInterval: fn => { intervals.add(fn); return fn; }, clearInterval: fn => intervals.delete(fn),
   };
@@ -42,7 +42,7 @@ function fixture(t) {
     return {creationOptions:{env:{MINION_HQ_CODEX:key}}};
   });
   panel.loaded([], new Map(files.map((f,i) => [f,i+1])));
-  return {...api, commands, home, files, view, panel, posted, terminals, provider, intervals};
+  return {...api, window:vscode.window, commands, home, files, view, panel, posted, terminals, provider, intervals};
 }
 
 test('only Minion HQ Codex terminals reveal the secondary sidebar, without focus or a stale reveal', async t => {
@@ -256,4 +256,102 @@ test('a Codex PR wait follows the target and ends with the helper', t => {
   second.title = 'Assess PR-1752 deployment safety | kylie';
   scan([wait([script, '1752'])], false);
   assert.deepEqual(marks(), ['⠙','◆'], 'idle after cancellation even before the next process scan');
+});
+
+function waitFixture(t) {
+  let now = Date.parse('2026-12-17T15:00:00Z');
+  const f = fixture(t, class extends Date { static now() { return now; } });
+  const {provider, panel, window, files, terminals, intervals} = f;
+  const list = provider.terminalList;
+  window.terminals = terminals;
+  const pane = list.panes.get('-L minion-codex\n=new-0');
+  pane.title = '⠙ pr-1778 goodsin (->pr-1752) [checks outdated]... | kylie';
+  const target = '/home/azrael/kylie-worktrees/pr-1752';
+  const row = {pr:{serial:1752, status:'checks-outdated'}};
+  provider.data.set(target, row);
+  const stats = {visible:true, webview:{postMessage(){}}};
+  provider.view = stats;
+  provider.watchTerminals(stats);
+  const tick = () => [...intervals][0]();
+  const mark = () => list.look(terminals[0]).label[0];
+  const add = line => { fs.appendFileSync(files[0], line); tick(); return mark(); };
+  return {...f, target, row, pane, stats, tick, mark, add, advance(ms) { now += ms; }};
+}
+
+test('the next visible tick shows a wait for the registered PR owner before any helper scan', t => {
+  const {panel, files, home, add, tick, mark, row, target, intervals, advance} = waitFixture(t);
+  const titles = path.join(home, 'session-titles');
+  fs.mkdirSync(titles);
+  fs.writeFileSync(path.join(titles,ids[0]), 'pr-1778: piece code seasons');
+  const name = 'pr-1778 goodsin (->pr-1752) [checks outdated] piece code seasons';
+  fs.writeFileSync(path.join(home,'session_index.jsonl'),
+    ids.map(id => JSON.stringify({id, thread_name:name})).join('\n'));
+  const scan = waits => panel.loaded([{pid:7, server:true}], new Map(files.map(file => [file, 7])), waits, titles);
+  scan([]);
+  assert.equal(add(record({type:'task_started'})), '⠙');
+  const prompt = user('$wait 1752', 'one', [{type:'skill', name:'wait'}]);
+  assert.equal(add(prompt.slice(0,-3)), '⠙');
+  assert.equal(add(prompt.slice(-3)), '⏰');
+  assert.equal(intervals.size, 1);
+  advance(7000);
+  scan([]);
+  assert.equal(mark(), '⏰', 'a scan before the launch must not clear the clock');
+  scan([[ids[0],target]]);
+  advance(30000);
+  assert.equal(add(user('new input','one')), '⏰', 'a live helper owns the clock');
+  row.pr.status = 'ready-to-land';
+  tick();
+  assert.equal(mark(), '◆');
+  scan([]);
+  assert.equal(mark(), '⠙', 'resumes on helper exit');
+});
+
+test('an early clock ends on failure, cancellation, rollback, a new prompt or timeout', t => {
+  const {add, tick, mark, advance, row, panel, files, target} = waitFixture(t);
+  const wait = user('$wait pr-1752', 'one');
+  for (const stop of [record({type:'task_complete'}), record({type:'turn_aborted'}),
+    record({type:'thread_rolled_back',num_turns:1}), record({type:'task_started'}),
+    user('keep going','two'), record({type:'item_completed',item:{type:'CommandExecution',
+      command:['python3','-I','/home/azrael/kylie/.agents/skills/wait/scripts/wait.py','1752'],status:'failed'}})]) {
+    assert.equal(add(wait), '⏰');
+    assert.equal(add(stop), '⠙');
+  }
+  assert.equal(add(record({type:'user_message',message:'/wait 1752'})), '⏰');
+  row.pr.status = 'ready-to-land';
+  tick();
+  assert.equal(mark(), '◆');
+  advance(30000);
+  tick();
+  assert.equal(mark(), '⠙');
+  assert.equal(add(wait), '⠙', 'a stale prompt cannot restart the clock');
+  panel.loaded([],new Map([[files[0],1]]),[[ids[0],target]]);
+  assert.equal(mark(), '◆', 'a late helper still sets the confirmed mark');
+});
+
+test('only an exact human wait for a current PR starts a clock in a visible, busy pane', t => {
+  const {add, tick, stats, pane, mark, panel, files, target, provider} = waitFixture(t);
+  for (const text of ['!wait 1752', 'try $wait 1752', '$wait 1752?', '$wait 1752 2', '$wait 9999']) {
+    assert.equal(add(user(text,'one')), '⠙');
+  }
+  assert.equal(add(user('$wait 1752','one',[{type:'image'}])), '⠙');
+  assert.equal(add(record({type:'tool',output:user('$wait 1752','one')})), '⠙');
+  const wait = user('$wait 1752','one');
+  const title = pane.title;
+  pane.title = title.slice(2);
+  assert.equal(add(wait), '◆');
+  stats.visible = false;
+  pane.title = title;
+  tick();
+  assert.equal(mark(), '⠙');
+  stats.visible = true;
+  tick();
+  assert.equal(mark(), '⏰');
+  const scan = waits => panel.loaded([],new Map([[files[0],1]]),waits);
+  scan([[ids[0],target]]);
+  scan([]);
+  assert.equal(mark(), '⠙', 'an unexpired prompt cannot revive an ended wait');
+  assert.equal(add(wait), '⠙', 'a duplicate from before confirmation is ignored');
+  provider.data.delete(target);
+  tick();
+  assert.equal(mark(), '⠙');
 });

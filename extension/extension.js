@@ -2103,11 +2103,13 @@ function procStat(pid) {
   return { ppid: +f[1], start: f[19] };
 }
 
-// Only the live helper establishes a PR wait. A prompt can mention the skill
-// without running it, and the turn continues after the helper exits.
+const KYLIE = '/home/azrael/kylie';
+const WAIT_SCRIPT = KYLIE + '/.agents/skills/wait/scripts/wait.py';
+const WAIT_START_MS = 30000; // Includes the next agent scan after a slow start.
+
+// The live helper confirms a wait and keeps it active across later prompts.
 function codexWait(cmd, environ, worktrees = path.dirname(CI_DIR)) {
-  if (cmd.length !== 4 || cmd[1] !== '-I'
-      || cmd[2] !== KYLIE + '/.agents/skills/wait/scripts/wait.py') return null;
+  if (cmd.length !== 4 || cmd[1] !== '-I' || cmd[2] !== WAIT_SCRIPT) return null;
   const serial = /^(?:pr-)?([1-9]\d*)$/.exec(cmd[3])?.[1];
   if (!serial) return null;
   try {
@@ -2593,22 +2595,76 @@ function waitTitle(title) {
   return /^pr-[1-9]\d*\b/.exec(title)?.[0] || title;
 }
 
-function codexWaitMarks(waits, logs, index, rows, titles) {
-  const marks = new Map();
-  if (!waits.length) return marks;
-  const byThread = new Map(waits), names = promptNames(index);
+function codexWaitThreads(waits, logs, index, titles, previous) {
+  const threads = new Map(), byThread = new Map(waits);
+  if (!logs.size) return threads;
+  const names = promptNames(index);
   for (const [file, pid] of logs) {
     const id = CODEX_LOG.exec(file)[1];
     const key = pid || waitTitle(names.get(id));
     if (!key) continue;
     // Subagents inherit the PR title. Only the registered session owns the pane.
     if (!pid && /^pr-\d+$/.test(key) && waitTitle(readCiState(titles, id)) !== key) continue;
-    const target = byThread.get(id);
-    const ready = rows.get(target)?.pr?.status === 'ready-to-land';
-    const mark = ready ? CODEX_IDLE : '⏰';
-    marks.set(key, marks.has(key) || !target ? null : mark);
+    const old = previous.get(key);
+    const thread = old?.file === file ? old : { file, offset: 0 };
+    thread.target = byThread.get(id);
+    if (thread.target) {
+      thread.pending = null;
+      thread.confirmedAt = Date.now();
+    }
+    threads.set(key, threads.has(key) ? null : thread);
   }
-  return marks;
+  return threads;
+}
+
+// A short head start for an explicit command. Never infer a wait from quoted
+// text, skill instructions, tool output or a mention in a longer prompt.
+function waitEvent(thread, line) {
+  if (!line.includes('"event_msg"') ||
+      !/UserMessage|user_message|task_started|task_complete|turn_aborted|thread_rolled_back|CommandExecution/.test(line)) return;
+  let event;
+  try { event = JSON.parse(line); } catch { return; }
+  if (event?.type !== 'event_msg') return;
+  const p = event.payload;
+  let text;
+  if (p?.type === 'item_completed' && p.item?.type === 'UserMessage') {
+    const parts = p.item.content;
+    if (Array.isArray(parts) && parts.every(c => c?.type === 'text' || (c?.type === 'skill' && c.name === 'wait'))) {
+      text = parts.filter(c => c.type === 'text').map(c => c.text).join('\n');
+    }
+  } else if (p?.type === 'user_message') {
+    text = p.message;
+  } else if (p?.type === 'item_completed' && p.item?.type === 'CommandExecution') {
+    if (!Array.isArray(p.item.command) || !p.item.command.some(arg => String(arg).includes(WAIT_SCRIPT))) return;
+  } else if (!['task_started', 'task_complete', 'turn_aborted', 'thread_rolled_back'].includes(p?.type)) return;
+  thread.pending = null;
+  const serial = typeof text === 'string' && /^[$/]wait[ \t]+(?:pr-)?([1-9]\d*)$/.exec(text.trim())?.[1];
+  const at = Date.parse(event.timestamp);
+  if (serial && at > (thread.confirmedAt || 0) && at <= Date.now()) {
+    thread.pending = { target: path.join(path.dirname(CI_DIR), 'pr-' + serial), until: at + WAIT_START_MS };
+  }
+}
+
+// Read complete new lines only, with a bounded first read even on a long thread.
+function readWaitPrompt(thread) {
+  try {
+    const { size, ino } = fs.statSync(thread.file);
+    if (ino !== thread.ino || size < thread.offset) {
+      thread.ino = ino;
+      thread.offset = 0;
+      thread.pending = null;
+    }
+    if (size === thread.offset) return;
+    const start = Math.max(thread.offset, size - 16384);
+    const buf = Buffer.alloc(size - start);
+    const fd = fs.openSync(thread.file, 'r');
+    try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
+    const end = buf.lastIndexOf(10) + 1;
+    const lines = buf.toString('utf8', 0, end).split('\n');
+    if (start > thread.offset) lines.shift(); // the first line can be incomplete
+    for (const line of lines) waitEvent(thread, line);
+    thread.offset = start + end;
+  } catch { thread.pending = null; }
 }
 
 // A dedicated Codex process holds its own rollout. A shared app server
@@ -2804,7 +2860,33 @@ class Prompts {
     const servers = new Set(procs.filter(p => p.server).map(p => p.pid));
     this.logs = new Map();
     for (const [file, pid] of logs) this.logs.set(file, servers.has(pid) ? null : pid);
-    this.provider.terminalList.waitMarks = codexWaitMarks(waits, this.logs, this.index, this.provider.data, titles);
+    const list = this.provider.terminalList;
+    list.waitThreads = codexWaitThreads(waits, this.logs, this.index, titles, list.waitThreads);
+    this.updateWaitMarks();
+  }
+
+  // The visible terminal tick also covers a truncated title and a closed Prompts view.
+  refreshWaits() {
+    const list = this.provider.terminalList;
+    for (const terminal of userTerminals()) {
+      const key = terminal.creationOptions?.env?.MINION_HQ_CODEX;
+      const pane = key && list.panes.get('-L ' + CODEX_SOCKET + '\n=' + key);
+      if (!pane || !/^[⠀-⣿]/u.test(pane.title)) continue;
+      const thread = list.waitThread(pane);
+      if (thread && !thread.target) readWaitPrompt(thread);
+    }
+    this.updateWaitMarks();
+  }
+
+  updateWaitMarks() {
+    const { terminalList: list, data } = this.provider;
+    for (const thread of list.waitThreads.values()) {
+      if (!thread) continue;
+      if (thread.pending?.until <= Date.now()) thread.pending = null;
+      const row = data.get(thread.target || thread.pending?.target);
+      thread.mark = null;
+      if (thread.target || row) thread.mark = row?.pr?.status === 'ready-to-land' ? CODEX_IDLE : '⏰';
+    }
   }
 
   resolveWebviewView(view) {
@@ -3721,7 +3803,6 @@ async function closeLeftAttachTerminals() {
 // deletes a PR, so it runs only after Simon approves it in a modal dialog.
 // The output goes to `<base>.log` and the exit code to `<base>.rc`, which the
 // mod shows.
-const KYLIE = '/home/azrael/kylie';
 const USER_RUN_DIR = '/tmp/kylie-pr';
 const USER_RUN_MAX_AGE_MS = 60000;
 const USER_RUN_WORD = {
@@ -4163,7 +4244,10 @@ class StatsViewProvider {
     if (!this.view?.visible && !this.prompts?.view?.visible) return;
     const tick = () => {
       this.terminalList?.readPanes(() => {
-        if (this.view?.visible) this.pushTerminals();
+        if (this.view?.visible) {
+          this.prompts?.refreshWaits();
+          this.pushTerminals();
+        }
         this.prompts?.refresh();
       });
       if (this.view?.visible) this.pushTerminals();
@@ -4399,7 +4483,7 @@ class TerminalList {
   constructor() {
     this.pids = new WeakMap();
     this.attaches = new WeakMap(); // the tmux pane that a terminal's own process attaches, or null
-    this.waitMarks = new Map();
+    this.waitThreads = new Map();
     this.panes = new Map(); // socket arguments + '\n' + target → { title, cwd }
     this.reading = false;
     this.readAt = 0; // when the last read of the panes ended
@@ -4410,6 +4494,11 @@ class TerminalList {
     this.order = []; // the terminal keys in the order the Minion HQ rows show them
     this.active = vscode.window.activeTerminal;
     this.left = null; // the terminal that the last change of the active terminal left, and when
+  }
+
+  waitThread(pane) {
+    const key = this.waitThreads.has(pane.pid) ? pane.pid : waitTitle(codexPaneTitle(pane.title));
+    return this.waitThreads.get(key);
   }
 
   activeChanged(terminal) {
@@ -4509,9 +4598,8 @@ class TerminalList {
     let label = (pane && pane.title) || terminal.name, cwd = (pane && pane.cwd) || '';
     // Codex drops its spinner when idle. Leave the launch name alone until a title arrives.
     if (pane?.title && terminal.creationOptions?.env?.MINION_HQ_CODEX) {
-      if (this.waitMarks.size && /^[⠀-⣿]/u.test(label)) {
-        const key = this.waitMarks.has(pane.pid) ? pane.pid : waitTitle(codexPaneTitle(label));
-        const mark = this.waitMarks.get(key);
+      if (/^[⠀-⣿]/u.test(label)) {
+        const mark = this.waitThread(pane)?.mark;
         if (mark) label = mark + label.slice(1);
       }
       if (!BUSY_TITLE.test(label) && !label.startsWith(CODEX_IDLE)) {

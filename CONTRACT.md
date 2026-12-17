@@ -573,11 +573,21 @@ The row keeps the terminal name until the pane supplies a title. It shows
 the Codex spinner at work and one `◆` before the title at idle. A Codex
 title that starts with `✳` or `◆` shows only one `◆`. Claude keeps `✳`.
 
-While a Codex terminal runs Kylie's `$wait N`, its mark replaces the spinner
-with `⏰`. Only a `ready to land` status in the target PR row changes the mark
-to `◆` so the idle terminal keys reach it. If checks become outdated, the
-clock returns. The helper still waits for the land. When the helper exits,
-the pane title controls the mark again.
+When Codex records an exact `$wait N`, `$wait pr-N` or `/wait N` command
+for a current Kylie PR, replace the spinner with `⏰` on the next visible
+terminal refresh. For each busy Codex terminal without a confirmed wait,
+read up to 16 KiB of new log data. Use only complete user commands.
+The Prompts view can stay closed. Add no timer or process scan.
+
+The clock has 30 seconds for the agent scan to confirm the live helper.
+Before confirmation, clear it on a new prompt, turn change, cancellation,
+rollback, helper exit or timeout. The live helper takes precedence and can
+also start the clock after the timeout. When it exits, the pane title
+controls the mark again. Never reuse the prompt of a confirmed wait.
+
+Only a `ready to land` status in the target PR row changes the mark to `◆`
+so the idle terminal keys reach it. If checks become outdated, the clock
+returns. The helper still waits for the land.
 The existing agent scan matches the live wait script and its `CODEX_THREAD_ID`
 to a loaded thread. Use the pane process for a dedicated thread. On a shared
 server, match a PR number at the start of the title only to a loaded

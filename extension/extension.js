@@ -2113,8 +2113,8 @@ function codexWait(cmd, environ, worktrees = path.dirname(CI_DIR)) {
   try {
     const id = /(?:^|\0)CODEX_THREAD_ID=([^\0]+)/.exec(fs.readFileSync(environ, 'utf8'))?.[1];
     if (!id) return null;
-    const files = fs.readdirSync(path.join(worktrees, 'pr-' + serial));
-    return [id, files.some(f => /^status_ready(?:-[a-z0-9._-]+)?$/.test(f)) ? CODEX_IDLE : '⏰'];
+    const target = path.join(worktrees, 'pr-' + serial);
+    return fs.existsSync(target) ? [id, target] : null;
   } catch { return null; } // the process or target has gone
 }
 
@@ -2593,15 +2593,20 @@ function waitTitle(title) {
   return /^pr-[1-9]\d*\b/.exec(title)?.[0] || title;
 }
 
-function codexWaitMarks(waits, logs, index) {
+function codexWaitMarks(waits, logs, index, rows, titles) {
   const marks = new Map();
   if (!waits.length) return marks;
   const byThread = new Map(waits), names = promptNames(index);
   for (const [file, pid] of logs) {
     const id = CODEX_LOG.exec(file)[1];
     const key = pid || waitTitle(names.get(id));
-    // Never choose between two loaded threads with the same identity.
-    if (key) marks.set(key, marks.has(key) ? null : byThread.get(id));
+    if (!key) continue;
+    // Subagents inherit the PR title. Only the registered session owns the pane.
+    if (!pid && /^pr-\d+$/.test(key) && waitTitle(readCiState(titles, id)) !== key) continue;
+    const target = byThread.get(id);
+    const ready = rows.get(target)?.pr?.status === 'ready-to-land';
+    const mark = ready ? CODEX_IDLE : '⏰';
+    marks.set(key, marks.has(key) || !target ? null : mark);
   }
   return marks;
 }
@@ -2795,11 +2800,11 @@ class Prompts {
   }
 
   // The server may hold logs for several terminals. Its pid is not a pane id.
-  loaded(procs, logs, waits = []) {
+  loaded(procs, logs, waits = [], titles = path.join(CI_DIR, 'session-titles')) {
     const servers = new Set(procs.filter(p => p.server).map(p => p.pid));
     this.logs = new Map();
     for (const [file, pid] of logs) this.logs.set(file, servers.has(pid) ? null : pid);
-    this.provider.terminalList.waitMarks = codexWaitMarks(waits, this.logs, this.index);
+    this.provider.terminalList.waitMarks = codexWaitMarks(waits, this.logs, this.index, this.provider.data, titles);
   }
 
   resolveWebviewView(view) {

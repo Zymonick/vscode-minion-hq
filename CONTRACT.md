@@ -574,13 +574,15 @@ the Codex spinner at work and one `◆` before the title at idle. A Codex
 title that starts with `✳` or `◆` shows only one `◆`. Claude keeps `✳`.
 
 While a Codex terminal runs Kylie's `$wait N`, its mark replaces the spinner
-with `⏰`. A `status_ready` marker on the target PR changes the Codex mark
-to `◆` so the idle terminal keys reach it. The helper still waits for
-the land. When the helper exits, the pane title controls the mark again.
+with `⏰`. Only a `ready to land` status in the target PR row changes the mark
+to `◆` so the idle terminal keys reach it. If checks become outdated, the
+clock returns. The helper still waits for the land. When the helper exits,
+the pane title controls the mark again.
 The existing agent scan matches the live wait script and its `CODEX_THREAD_ID`
 to a loaded thread. Use the pane process for a dedicated thread. On a shared
-server, require one loaded thread with the same PR number at the start of
-the title or the same full non-PR title. Leave ambiguous marks alone.
+server, match a PR number at the start of the title only to a loaded
+thread that owns the same PR in `.ci/session-titles`. A subagent can inherit
+the title. For other panes match the full title. Leave ambiguous marks alone.
 This changes only the Minion HQ terminal mark and navigation. It sends no
 prompt and changes no PR status.
 

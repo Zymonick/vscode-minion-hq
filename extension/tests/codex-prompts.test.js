@@ -28,11 +28,11 @@ function fixture(t) {
     setInterval: fn => { intervals.add(fn); return fn; }, clearInterval: fn => intervals.delete(fn),
   };
   const api = vm.runInNewContext(source +
-    '\n({ CodexPrompts, PromptLog, promptFile, promptNames, StatsViewProvider, TerminalList, PROMPTS_VIEW });', context);
+    '\n({ Prompts, PromptLog, promptFile, promptNames, StatsViewProvider, TerminalList, PROMPTS_VIEW });', context);
   const provider = new api.StatsViewProvider();
   provider.terminalList = new api.TerminalList();
   provider.terminalList.readPanes = done => done();
-  const panel = provider.prompts = new api.CodexPrompts(provider);
+  const panel = provider.prompts = new api.Prompts(provider);
   const view = { visible:true, webview:{
     postMessage(m) { posted.push(plain(m)); }, onDidReceiveMessage(handler) { this.receive = handler; }
   }, onDidChangeVisibility(handler) { this.change = handler; }, onDidDispose(handler) { this.dispose = handler; } };

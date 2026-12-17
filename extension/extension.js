@@ -2458,31 +2458,43 @@ function promptsHtml() {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
-body { padding: 0; margin: 0; font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-sideBar-foreground); }
+body { padding: 0; margin: 0; font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-sideBar-foreground);
+  min-height: 100vh; display: flex; flex-direction: column; }
 #notice { margin: 12px; color: var(--vscode-descriptionForeground); }
-ol { list-style: none; padding: 0; margin: 0; }
-li { padding: 9px 12px 11px; border-bottom: 1px solid var(--vscode-widget-border, transparent); }
-li:hover { background: var(--vscode-list-hoverBackground); }
-li:last-child { box-shadow: inset 2px 0 var(--vscode-focusBorder); }
+ol { list-style: none; padding: 0; margin: 0; flex: 1 0 auto; }
+ol > li { padding: 9px 12px 11px; border-bottom: 1px solid var(--vscode-widget-border, transparent); }
+ol > li:hover { background: var(--vscode-list-hoverBackground); }
+ol > li:last-child { box-shadow: inset 2px 0 var(--vscode-focusBorder); }
+footer { position: sticky; bottom: 0; padding: 6px 12px 8px; font-size: 0.92em; background: var(--vscode-sideBar-background);
+  border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent)); }
+footer p { margin: 0 0 2px; color: var(--vscode-descriptionForeground); }
+footer ul { list-style: none; padding: 0; margin: 0; }
+footer li { padding: 2px 0; }
+footer span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+footer .detail { color: var(--vscode-descriptionForeground); }
 button { cursor: pointer; display: block; padding: 0; border: 0; width: 100%; text-align: left;
   font: inherit; color: inherit; background: transparent; }
 button:disabled { cursor: text; }
 button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 3px; }
 .meta { display: flex; align-items: baseline; gap: 8px; font-size: 0.92em; color: var(--vscode-descriptionForeground);
   font-variant-numeric: tabular-nums; margin-bottom: 4px; }
-b { color: var(--vscode-textLink-foreground); }
+.meta b { color: var(--vscode-textLink-foreground); }
 [aria-expanded] .meta::after { content: '›'; margin-left: auto; }
 [aria-expanded=true] .meta::after { transform: rotate(90deg); }
 .prompt { display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; user-select: text; }
 button:not([aria-expanded=true]) .prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 </style></head>
 <body>
-<p id="notice" role="status">Waiting for Codex…</p>
+<p id="notice" role="status">Waiting for the session…</p>
 <ol aria-label="Prompts"></ol>
+<footer hidden aria-label="Background tasks"><p></p><ul></ul></footer>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 const list = document.querySelector('ol'), notice = document.getElementById('notice');
+const footer = document.querySelector('footer'), head = footer.querySelector('p'), taskList = footer.querySelector('ul');
 const clock = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+const time = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit'});
+const TASKS_SHOWN = 6;
 // Only long rows have a disclosure. A resize can change which rows fit.
 const sizes = new ResizeObserver(entries => {
   for (const {target} of entries) {
@@ -2510,12 +2522,40 @@ function row({ text, at }, n) {
   li.append(button);
   return li;
 }
+function line(className, text) {
+  const span = document.createElement('span');
+  span.className = className;
+  if (typeof text === 'string') span.textContent = span.title = text;
+  return span;
+}
+function task({ type, status, description, detail }) {
+  const li = document.createElement('li'), main = line('task'), kind = document.createElement('b');
+  kind.textContent = type + ' ' + status;
+  main.append(kind, ' ' + description);
+  main.title = description;
+  li.append(main);
+  if (detail) li.append(line('detail', detail));
+  return li;
+}
+// The background tasks of a Claude session at its last turn end; false hides them.
+function tasks(snapshot) {
+  footer.hidden = !snapshot;
+  if (!snapshot) return;
+  const n = snapshot.list.length;
+  head.textContent = (n ? n + ' background task' + (n === 1 ? '' : 's') : 'No background tasks')
+    + (Number.isFinite(snapshot.at) ? ' at ' + time.format(new Date(snapshot.at)) : '');
+  taskList.replaceChildren(...snapshot.list.slice(0, TASKS_SHOWN).map(task));
+  if (n > TASKS_SHOWN) taskList.append(line('detail', 'and ' + (n - TASKS_SHOWN) + ' more'));
+}
 window.addEventListener('message', ({data}) => {
   const follow = data.reset || document.documentElement.scrollHeight - window.scrollY - innerHeight < 32;
   if (data.reset) { sizes.disconnect(); list.replaceChildren(); }
-  notice.textContent = data.notice || '';
-  notice.hidden = !data.notice;
-  for (const item of data.rows) list.append(row(item, list.childElementCount + 1));
+  if ('notice' in data) {
+    notice.textContent = data.notice || '';
+    notice.hidden = !data.notice;
+  }
+  for (const item of data.rows || []) list.append(row(item, list.childElementCount + 1));
+  if ('tasks' in data) tasks(data.tasks);
   if (follow) window.scrollTo(0, document.documentElement.scrollHeight);
 });
 vscode.postMessage('ready');
@@ -2598,10 +2638,7 @@ class PromptLog {
     const { size, ino } = await fs.promises.stat(this.file);
     if (this.ino !== ino || size < this.offset) {
       this.ino = ino;
-      this.subagent = false;
-      this.rows = [];
-      this.offset = 0;
-      this.reset = true;
+      this.restart();
     }
     const start = this.rows.length;
     if (size > this.offset) {
@@ -2622,15 +2659,95 @@ class PromptLog {
     this.reset = false;
     return { reset, rows, notice: this.rows.length ? '' : 'No prompts yet.' };
   }
+
+  restart() {
+    this.subagent = false;
+    this.rows = [];
+    this.offset = 0;
+    this.reset = true;
+  }
 }
 
+// Claude Code adds blocks to a prompt that the person did not type.
+const CLAUDE_INJECTED = /<(system-reminder|local-command-caveat|local-command-stdout|local-command-stderr|ide_opened_file|ide_selection)\b[^>]*>[\s\S]*?<\/\1>/g;
+
+// The text of a Claude prompt row: a slash command as typed. The text names
+// each image as [Image #n].
+function claudePromptText(content) {
+  const parts = typeof content === 'string' ? [content] : Array.isArray(content)
+    ? content.map(part => part?.type === 'text' ? part.text : null) : [];
+  let text = parts.filter(part => typeof part === 'string').join('\n');
+  const command = /<command-name>([^<]*)<\/command-name>/.exec(text);
+  if (command) {
+    const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1].trim();
+    return [command[1].trim(), args].filter(Boolean).join(' ');
+  }
+  text = text.replace(CLAUDE_INJECTED, '').replace(/<\/?pasted_content\b[^>]*>/g, '');
+  const shell = /^<bash-input>([\s\S]*)<\/bash-input>$/.exec(text.trim());
+  return (shell ? '! ' + shell[1] : text).trim();
+}
+
+// A Claude transcript has one row for each message, linked to the row before
+// it. The person's prompts come from the person or a plugin that speaks for
+// the person. A rewind continues from an earlier row: the prompts after the
+// nearest earlier prompt are gone.
+class ClaudePromptLog extends PromptLog {
+  record(line) {
+    if (!line.includes('"uuid"')) return;
+    let row;
+    try { row = JSON.parse(line); } catch { return; }
+    if (typeof row?.uuid !== 'string') return;
+    this.parents.set(row.uuid, row.parentUuid ?? row.logicalParentUuid ?? null);
+    const origin = row.origin;
+    if (row.type !== 'user' || row.isMeta || row.isSidechain || row.isCompactSummary
+      || !(origin?.kind === 'human' || origin?.kind === 'plugin' && origin.asUser === true)) return;
+    const text = claudePromptText(row.message?.content);
+    if (!text) return;
+    let id = this.parents.get(row.uuid);
+    for (let steps = this.parents.size; id && !this.prompts.has(id) && steps > 0; steps--) id = this.parents.get(id);
+    if (this.prompts.has(id)) {
+      const removed = this.rows.splice(this.rows.findIndex(r => r.uuid === id) + 1);
+      for (const r of removed) this.prompts.delete(r.uuid);
+      if (removed.length) this.reset = true;
+    }
+    this.rows.push({ at: row.timestamp, text, uuid: row.uuid });
+    this.prompts.add(row.uuid);
+  }
+
+  // A transcript appears with the first prompt.
+  async read() {
+    try {
+      return await super.read();
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (this.ino === null) return null;
+      this.ino = null;
+      return { reset: true, rows: [], notice: 'No prompts yet.' };
+    }
+  }
+
+  restart() {
+    super.restart();
+    this.parents = new Map();
+    this.prompts = new Set();
+  }
+}
+
+// The id predates the Claude prompts. VS Code keeps the place of the view by its id.
 const PROMPTS_VIEW = 'scmDiffStats.codex.prompts';
 
-class CodexPrompts {
+// The kylie-waits mod records the background tasks of a Claude session at each
+// turn end that has one, and at the turn ends after it.
+function claudeTasksFile(id) {
+  return path.join(process.env.HOME || '', '.claude', 'kylie-waits', id + '.tasks.json');
+}
+
+class Prompts {
   constructor(provider) {
     this.provider = provider;
     this.logs = new Map();
     this.index = {};
+    this.selection = 0;
   }
 
   // The server may hold logs for several terminals. Its pid is not a pane id.
@@ -2645,49 +2762,70 @@ class CodexPrompts {
     view.webview.options = { enableScripts: true, localResourceRoots: [] };
     view.webview.onDidReceiveMessage(message => {
       if (message === 'ready' && view === this.view) {
-        this.log = null;
+        this.forget();
         this.refresh();
       }
     });
     view.onDidChangeVisibility(() => {
-      if (!view.visible) this.log = null;
+      if (!view.visible) this.forget();
       this.provider.updateTerminalWatch();
     });
     view.onDidDispose(() => {
       if (this.view !== view) return;
       this.view = null;
-      this.log = null;
+      this.forget();
       this.provider.updateTerminalWatch();
     });
     view.webview.html = promptsHtml();
     this.provider.updateTerminalWatch();
   }
 
+  // The agent of a terminal: its Codex key, or its Claude session at the last scan.
   async select(terminal) {
-    const key = terminal?.creationOptions?.env?.MINION_HQ_CODEX;
-    this.key = key;
+    const selection = ++this.selection;
     this.terminal = terminal;
-    this.log = null;
+    this.key = terminal?.creationOptions?.env?.MINION_HQ_CODEX;
+    this.claude = !this.key && terminal && terminalSessions.get(terminal) || null;
+    this.forget();
     this.clear();
-    await vscode.commands.executeCommand('setContext', 'scmDiffStats.codexActive', !!key);
-    if (!key || key !== this.key) return;
+    const shown = !!(this.key || this.claude);
+    await vscode.commands.executeCommand('setContext', 'scmDiffStats.promptsActive', shown);
+    if (!shown || selection !== this.selection) return;
     if (!this.view?.visible) {
       await vscode.commands.executeCommand(PROMPTS_VIEW + '.focus', { preserveFocus: true });
     }
     this.refresh();
   }
 
+  // A scan can find the Claude session of the selected terminal after its
+  // selection, its end, or a new session after /clear.
+  rescan() {
+    const terminal = this.terminal;
+    if (!terminal || this.key) return;
+    const session = terminalSessions.get(terminal) || null;
+    if (session?.id !== this.claude?.id) this.select(terminal);
+    else this.claude = session;
+  }
+
+  forget() {
+    this.log = null;
+    this.tasks = undefined;
+  }
+
   clear() {
-    if (this.view?.visible) this.view.webview.postMessage({ reset: true, rows: [], notice: 'Waiting for a unique Codex thread…' });
+    if (this.view?.visible) this.view.webview.postMessage({ reset: true, rows: [], tasks: false,
+      notice: this.key ? 'Waiting for a unique Codex thread…' : 'Waiting for the Claude session…' });
   }
 
   async refresh() {
-    if (!this.view?.visible || !this.key) return;
-    const pane = this.provider.terminalList.panes.get('-L ' + CODEX_SOCKET + '\n=' + this.key);
-    const file = promptFile(pane, this.logs, promptNames(this.index));
+    if (!this.view?.visible || !(this.key || this.claude)) return;
+    const file = this.key
+      ? promptFile(this.provider.terminalList.panes.get('-L ' + CODEX_SOCKET + '\n=' + this.key), this.logs, promptNames(this.index))
+      : claudeTranscript(this.claude);
     if (file !== (this.log?.file || null)) {
       if (this.log) this.clear();
-      this.log = file ? new PromptLog(file) : null;
+      this.forget();
+      this.log = file ? new (this.key ? PromptLog : ClaudePromptLog)(file) : null;
       if (file) terminalTrace?.thread(this.terminal, file);
     }
     const log = this.log;
@@ -2695,13 +2833,31 @@ class CodexPrompts {
     log.reading = true;
     try {
       const update = await log.read();
-      if (log === this.log && update && this.view?.visible) this.view.webview.postMessage(update);
+      if (log !== this.log || !this.view?.visible) return;
+      if (update) this.view.webview.postMessage(update);
+      if (this.claude) await this.postTasks(log, this.claude);
     } catch {
       if (log === this.log) {
-        this.log = null;
+        this.forget();
         this.clear();
       }
     } finally { log.reading = false; }
+  }
+
+  // Tasks of an earlier process of a resumed session ended with that process.
+  async postTasks(log, session) {
+    let tasks = { at: null, list: [] };
+    try {
+      const { at, tasks: list } = JSON.parse(await fs.promises.readFile(claudeTasksFile(session.id), 'utf8'));
+      if (Number.isFinite(at) && Array.isArray(list) && !(at < session.started)) {
+        tasks = { at, list: list.map(t => ({ type: String(t?.type), status: String(t?.status), description: String(t?.description ?? ''),
+          detail: t?.command ?? t?.agent_type ?? t?.name ?? [t?.server, t?.tool].filter(Boolean).join(' ') })) };
+      }
+    } catch { /* no turn of this session ended with a background task */ }
+    const text = JSON.stringify(tasks);
+    if (text === this.tasks || log !== this.log || !this.view?.visible) return;
+    this.tasks = text;
+    this.view.webview.postMessage({ tasks });
   }
 }
 
@@ -3205,7 +3361,7 @@ function claudeRecord(pid) {
     const meta = JSON.parse(fs.readFileSync(path.join(process.env.HOME || '', '.claude', 'sessions', pid + '.json')));
     if (meta.pid !== pid || meta.entrypoint !== 'cli' || typeof meta.sessionId !== 'string'
       || typeof meta.cwd !== 'string' || procStat(pid).start !== String(meta.procStart)) return null;
-    return { id: meta.sessionId, cwd: meta.cwd };
+    return { id: meta.sessionId, cwd: meta.cwd, started: meta.startedAt };
   } catch { return null; }
 }
 
@@ -3372,7 +3528,12 @@ function claudeReplyModel(line) {
 }
 
 // The Claude session that each terminal of this window showed at the last scan.
-const terminalSessions = new WeakMap(); // terminal → { id, cwd }
+const terminalSessions = new WeakMap(); // terminal → { id, cwd, started }
+
+function claudeTranscript(session) {
+  return path.join(process.env.HOME || '', '.claude', 'projects',
+    session.cwd.replace(/[^a-zA-Z0-9]/g, '-'), session.id + '.jsonl');
+}
 const replyModels = new Map(); // transcript → { size, model }
 
 // The model of the last reply in the transcript of a terminal's Claude session,
@@ -3381,8 +3542,7 @@ const replyModels = new Map(); // transcript → { size, model }
 function terminalModel(terminal) {
   const session = terminalSessions.get(terminal);
   if (!session) return null;
-  const transcript = path.join(process.env.HOME || '', '.claude', 'projects',
-    session.cwd.replace(/[^a-zA-Z0-9]/g, '-'), session.id + '.jsonl');
+  const transcript = claudeTranscript(session);
   let size;
   try { size = fs.statSync(transcript).size; } catch { return null; }
   const known = replyModels.get(transcript);
@@ -4397,7 +4557,7 @@ function registerTerminals(context, provider) {
   if (vscode.window.onDidChangeTerminalState) {
     context.subscriptions.push(vscode.window.onDidChangeTerminalState(t => terminalTrace.interaction(t)));
   }
-  const prompts = provider.prompts = new CodexPrompts(provider);
+  const prompts = provider.prompts = new Prompts(provider);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(PROMPTS_VIEW, prompts));
   prompts.select(vscode.window.activeTerminal);
   context.subscriptions.push(...terminalList.commands(),
@@ -4596,6 +4756,7 @@ function activate(context) {
       await mapTmuxTerminals(tmux);
       const stored = readRestoreRecord(), recorded = stored || [];
       const shown = await claudeTerminalSessions(tmux);
+      prompts.rescan();
       const next = nextRestoreRecord(recorded, claudeSessions(tmux, shown), absent, Date.now(), shown);
       if (!stored || JSON.stringify(next) !== JSON.stringify(recorded)) {
         writeRestoreRecord(next);

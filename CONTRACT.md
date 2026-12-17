@@ -324,26 +324,38 @@ confirms that the release contains the PR. Consume the request before
 queueing the prompt in the original thread. A failure requires a manual
 check. The window holds no timer or permanent wait record for this action.
 
-### Codex Prompts
+### Prompts
 
-When the active terminal is a new or restored Minion HQ Codex terminal,
-show Codex Prompts in the secondary side bar and keep focus in the terminal.
-Clear the list on a switch. Hide this view for Claude, shells and no active
-terminal. Leave the Claude Prompts plugin and other views alone.
+When the active terminal is a new or restored Minion HQ Codex terminal, or
+shows a Claude session at the last agent scan, show Prompts in the secondary
+side bar and keep focus in the terminal. Clear the list on a switch. Hide this
+view for shells and no active terminal. Leave other views alone.
 
-Use the pane process to identify one loaded thread. For a shared server,
-require a unique exact thread name in the Codex index and a loaded log.
+For Codex, use the pane process to identify one loaded thread. For a shared
+server, require a unique exact thread name in the Codex index and a loaded log.
 Never pick the newest log or use a partial title. While the choice is
-unclear, show no prompts. Use the existing agent scan and the terminal
+unclear, show no prompts. For Claude, read the transcript of the session that
+the scan found below the terminal. A scan that finds another session or none
+selects the terminal again. Use the existing agent scan and the terminal
 timer, shared by both visible views. A hidden prompts view reads no log.
 
-List the user prompts of the thread in order, with numbers and local times.
-Show at most three lines until a click expands the text. A second click
-collapses it. Treat text as plain text. Never send input to the terminal.
-Exclude instructions, replies, tool results and subagent logs. Follow new
-prompts at the end, and keep the position of a reader above the end.
+List the user prompts of the thread or session in order, with numbers and
+local times. Show at most three lines until a click expands the text. A second
+click collapses it. Treat text as plain text. Never send input to the terminal.
+Exclude instructions, replies, tool results and subagent logs. For Claude, a
+prompt has the origin human, or a plugin that speaks as the person; show a
+slash command as typed and leave out the blocks that Claude Code adds. Follow
+new prompts at the end, and keep the position of a reader above the end.
 Read complete new records after the initial read. A rewind removes the
 reverted turns. Keep the list in memory only.
+
+For Claude, show the background tasks below the prompts, fixed at the bottom of
+the view: their number and the time of the last turn end, then at most six
+tasks with type, status, description and command, agent type, workflow or tool.
+The kylie-waits mod writes them to `~/.claude/kylie-waits/<session>.tasks.json`
+at each turn end of a session that had a background task. No file, or a file
+from before the start of the session process, means no background tasks. Codex
+logs no running background terminal, so the Codex view has no tasks section.
 
 ## Claude per PR
 

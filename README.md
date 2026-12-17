@@ -37,12 +37,12 @@ Press Ctrl+Shift+C (Cmd+Shift+C on a Mac) to run `Minion HQ: New Codex Session`.
 It focuses a new terminal in Kylie. With text selected in a terminal, the keys still copy.
 Each Codex row shows its live title with a spinner while Codex works and `✳` when idle.
 
-The **Codex Prompts** view in the secondary side bar follows the active
-Minion HQ Codex terminal. Click a long prompt to expand or collapse it.
-This leaves the conversation unchanged. The view hides for Claude and
-plain shells. Claude keeps its own Prompts pane. If two threads have the
-same title on a shared server, give the active thread a unique title with
-`/rename` in Codex.
+The **Prompts** view in the secondary side bar follows the active Minion HQ
+Codex terminal or Claude terminal. Click a long prompt to expand or collapse it.
+This leaves the conversation unchanged. The view hides for plain shells. For
+Claude, its bottom shows the background tasks at the last turn end. If two
+Codex threads have the same title on a shared server, give the active thread a
+unique title with `/rename` in Codex.
 
 Use the >_ control on a PR to open its Codex conversation. Land the Kylie
 support for `rename-session --codex-pr` first. From the command palette,

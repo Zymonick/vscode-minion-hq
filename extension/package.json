@@ -2,7 +2,7 @@
   "name": "scm-diff-stats",
   "displayName": "Minion HQ",
   "description": "A command center for your worktrees, diffs, and branch tools.",
-  "version": "0.13.127",
+  "version": "0.13.128",
   "icon": "media/minion-hq.png",
   "publisher": "simon",
   "engines": {
@@ -177,17 +177,20 @@
       {
         "command": "scmDiffStats.claude.new",
         "key": "ctrl+shift+n",
+        "args": { "minionShortcut": true },
         "mac": "cmd+shift+n"
       },
       {
         "command": "scmDiffStats.codex.new",
         "key": "ctrl+shift+c",
+        "args": { "minionShortcut": true },
         "mac": "cmd+shift+c",
         "when": "!terminalTextSelectedInFocused"
       },
       {
         "command": "scmDiffStats.claude.continueNext",
         "key": "ctrl+shift+j",
+        "args": { "minionShortcut": true },
         "mac": "cmd+shift+j"
       },
       {

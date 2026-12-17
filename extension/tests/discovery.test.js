@@ -21,6 +21,7 @@ function start(groups, initial, { deferred = false, excluded = [] } = {}) {
     EventEmitter: class { fire() {} dispose() {} event() {} },
     commands: { registerCommand: disposable, executeCommand: async () => {} },
     window: {
+      terminals: [],
       createOutputChannel: () => ({ appendLine() {} }),
       onDidOpenTerminal: disposable,
       onDidCloseTerminal: disposable,

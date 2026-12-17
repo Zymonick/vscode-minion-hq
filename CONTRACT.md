@@ -488,6 +488,27 @@ Claude sessions at their tab places:
 - The `Minion HQ` output channel logs each change of the record and, at
   activation, each session attached, resumed or not resumed with the reason.
 
+## Terminal diagnostics
+
+Use the existing Minion HQ output channel and its retention. Each terminal
+event has the prefix `terminal ` and one JSON object with a UTC timestamp,
+the extension host process ID and a terminal ID for this window. Include the
+Codex pane key across window restarts. When the prompts view identifies the
+thread, link its ID to the terminal. Exclude hidden terminals, titles, paths,
+prompts, shell arguments, clipboard data, key presses and terminal contents.
+
+Record terminals present at activation. Distinguish a Minion HQ request to
+create, show or dispose of a terminal from the open, active and close events
+that VS Code reports. Record the previous active terminal, the launch source,
+the requested start, resume or attach operation, and any request to preserve
+focus. Only the default shortcuts carry a binding marker. An unmarked command
+has no known input method. An open event alone has no known source.
+
+Record the first interaction that VS Code reports and the exit reason and
+code when available. At each existing row comparison, record a change of
+agent type, idle or busy state, PR number or match reason. A spinner frame
+alone is no change. Use no new poll, process, file read or restore action.
+
 ## Terminals in rows
 
 The Minion HQ rows show every terminal of the window, also plain shells, so the

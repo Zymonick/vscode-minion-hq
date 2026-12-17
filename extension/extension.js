@@ -2666,6 +2666,7 @@ class CodexPrompts {
   async select(terminal) {
     const key = terminal?.creationOptions?.env?.MINION_HQ_CODEX;
     this.key = key;
+    this.terminal = terminal;
     this.log = null;
     this.clear();
     await vscode.commands.executeCommand('setContext', 'scmDiffStats.codexActive', !!key);
@@ -2687,6 +2688,7 @@ class CodexPrompts {
     if (file !== (this.log?.file || null)) {
       if (this.log) this.clear();
       this.log = file ? new PromptLog(file) : null;
+      if (file) terminalTrace?.thread(this.terminal, file);
     }
     const log = this.log;
     if (!log || log.reading) return;
@@ -2728,7 +2730,7 @@ function codexTerminal(key) {
   return vscode.window.terminals.find(t => !t.exitStatus && t.creationOptions?.env?.MINION_HQ_CODEX === key);
 }
 
-function codexPane(key, cwd, args, background = false) {
+function codexPane(key, cwd, args, source, mode, background = false) {
   const tmux = agentExecutable('tmux');
   if (!tmux) throw new Error('tmux is missing');
   const pr = /^pr-[1-9]\d*$/.test(key);
@@ -2736,7 +2738,8 @@ function codexPane(key, cwd, args, background = false) {
   if (pr) env.MINION_HQ_CODEX_PR = path.join(path.dirname(CI_DIR), key);
   const name = 'Codex ' + (pr ? key : path.basename(cwd));
   const shellArgs = ['-L', CODEX_SOCKET, ...args];
-  vscode.window.createTerminal({ name, cwd, env, shellPath: tmux, shellArgs, isTransient: true }).show(background);
+  const t = createTerminal(source, mode, { name, cwd, env, shellPath: tmux, shellArgs, isTransient: true });
+  showTerminal(t, source, background);
 }
 
 async function restoreCodex() {
@@ -2746,7 +2749,7 @@ async function restoreCodex() {
   for (const row of (sessions || '').split('\n')) {
     const key = /^(pr-[1-9]\d*|new-[a-f0-9]+) 0$/.exec(row)?.[1];
     if (key && !codexTerminal(key) && !openingCodex.has(key)) {
-      codexPane(key, KYLIE, ['attach-session', '-t', '=' + key], true);
+      codexPane(key, KYLIE, ['attach-session', '-t', '=' + key], 'codex.restore', 'attach', true);
     }
   }
 }
@@ -2762,10 +2765,10 @@ async function lookupCodex(serial) {
   return result.thread;
 }
 
-async function openCodex(repo, cwd = KYLIE, finish = false) {
+async function openCodex(repo, cwd = KYLIE, source = repo ? 'codex.pr' : 'codex.new.command') {
   const key = repo ? 'pr-' + repo.pr.serial : 'new-' + crypto.randomBytes(8).toString('hex');
   const existing = codexTerminal(key);
-  if (existing) return existing.show();
+  if (existing) return showTerminal(existing, source);
   if (openingCodex.has(key)) return;
   openingCodex.add(key);
   try {
@@ -2773,14 +2776,15 @@ async function openCodex(repo, cwd = KYLIE, finish = false) {
     if (!codex) throw new Error('Cannot find the Codex CLI');
     const thread = repo && await lookupCodex(repo.pr.serial);
     const args = thread ? ['resume', thread] : ['-C', cwd];
-    if (finish) {
+    if (source === 'codex.finish') {
       args.push('Work in ' + repo.repoPath + '. Read its handoff and check the PR status and owner first. '
         + 'Finish this PR unattended with kylie-ci through review and the final gate. Stop if already ready, '
         + 'another owner is active, or Simon must decide. Record any new blocker. Never land, remove or deploy.');
     } else if (repo && !thread) args.push(briefingPrompt(repo.pr.serial, 'Codex'));
     // Keep the process in Kylie so that the trusted hooks work and landing
     // the PR cannot remove the working directory of the terminal.
-    codexPane(key, cwd, ['new-session', '-A', '-s', key, '-c', cwd, '--', codex, ...args]);
+    codexPane(key, cwd, ['new-session', '-A', '-s', key, '-c', cwd, '--', codex, ...args],
+      source, thread ? 'resume' : 'start');
   } catch (error) {
     vscode.window.showErrorMessage('Minion HQ: ' + error.message);
   } finally {
@@ -2942,14 +2946,14 @@ function agentExecutable(command) {
 // worktree with a briefing prompt, which also attaches it to the PR. A session already
 // running elsewhere is never resumed a second time; a background one opens in
 // `claude attach`.
-async function openClaude(repo) {
+async function openClaude(repo, source = 'claude.pr') {
   const name = 'Claude ' + repo.name;
   const own = vscode.window.terminals.find((t) => {
     if (t.exitStatus) return false;
     const owner = t.creationOptions?.env?.MINION_HQ_CLAUDE_PR;
     return owner ? owner === repo.repoPath : t.name === name || t.creationOptions?.name === name;
   });
-  if (own) return own.show();
+  if (own) return showTerminal(own, source);
   const session = claudeSessionForPr(repo.repoPath, repo.pr.serial);
   const record = session && claudeSessionRecord(session.id);
   // A background session, such as a /fork-pr fork whose attach terminal closed.
@@ -2957,23 +2961,23 @@ async function openClaude(repo) {
     const job = attachJob(record);
     const open = vscode.window.terminals.find((t) => !t.exitStatus
       && t.creationOptions?.shellArgs?.[0] === 'attach' && t.creationOptions.shellArgs[1] === job);
-    if (open) return open.show();
+    if (open) return showTerminal(open, source);
     const claude = agentExecutable('claude');
     if (!claude) throw new Error('the claude CLI is not on PATH or in ~/.local/bin');
-    return attachTerminal(record, claude, { MINION_HQ_CLAUDE_PR: repo.repoPath }).show();
+    return showTerminal(attachTerminal(record, claude, { MINION_HQ_CLAUDE_PR: repo.repoPath }, source), source);
   }
   const pid = record?.pid;
   if (pid) {
     const tmux = await claudeTmux();
     const running = await terminalRunning(pid, tmux);
-    if (running) return running.show();
+    if (running) return showTerminal(running, source);
     const pane = tmux.sessions.find((s) => s.pid === pid);
-    if (pane) return attachClaudeTmux(pane.name).show();
+    if (pane) return showTerminal(attachClaudeTmux(pane.name, source), source);
     // Another tmux server, such as the one of a Remote Control service.
     const other = tmuxPaneOf(pid);
     if (other && agentExecutable('tmux')) {
-      return vscode.window.createTerminal({ cwd: repo.repoPath, env: { MINION_HQ_CLAUDE_PR: repo.repoPath },
-        shellPath: agentExecutable('tmux'), shellArgs: ['-S', other.socket, 'attach-session', '-t', other.pane] }).show();
+      return showTerminal(createTerminal(source, 'attach', { cwd: repo.repoPath, env: { MINION_HQ_CLAUDE_PR: repo.repoPath },
+        shellPath: agentExecutable('tmux'), shellArgs: ['-S', other.socket, 'attach-session', '-t', other.pane] }), source);
     }
     vscode.window.showInformationMessage(`The Claude session for ${repo.name} is already running outside this window's terminals (pid ${pid}).`);
     return;
@@ -2981,8 +2985,10 @@ async function openClaude(repo) {
   if (!agentExecutable('claude')) throw new Error('the claude CLI is not on PATH or in ~/.local/bin');
   // A fixed VS Code terminal name hides Claude's live title, whose ◐/◑ prefix
   // marks a working session and ✳ one that is idle or waiting for input.
-  claudeTerminal(session ? session.cwd : repo.repoPath, session ? ['--resume', session.id] : [briefingPrompt(repo.pr.serial)],
-    { MINION_HQ_CLAUDE_PR: repo.repoPath }).show();
+  const args = session ? ['--resume', session.id] : [briefingPrompt(repo.pr.serial)];
+  const terminal = claudeTerminal(session ? session.cwd : repo.repoPath, args,
+    { MINION_HQ_CLAUDE_PR: repo.repoPath }, source);
+  showTerminal(terminal, source);
 }
 
 // The first prompt of a new PR session, so that the click always shows what
@@ -3075,10 +3081,10 @@ function claudeTmux() {
 const tmuxMarks = () => path.join(process.env.HOME || '', '.local', 'state', 'claude-tmux');
 
 // A terminal that shows the claude tmux session name.
-function attachClaudeTmux(name) {
+function attachClaudeTmux(name, source = 'claude.restore') {
   const cwd = path.join(tmuxMarks(), name);
   try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* the terminal then opens in the workspace */ }
-  const terminal = vscode.window.createTerminal({ cwd, shellPath: agentExecutable('tmux'),
+  const terminal = createTerminal(source, 'attach', { cwd, shellPath: agentExecutable('tmux'),
     shellArgs: ['-L', 'claude', 'attach-session', '-t', '=' + name] });
   tmuxTerminals.set(terminal, name);
   return terminal;
@@ -3103,8 +3109,8 @@ function openShellTerminals(watch = SHELL_RECONNECT_MS, every = SHELL_RECONNECT_
   const opened = new Map();
   for (const shell of SHELL_TERMINALS) {
     if (vscode.window.terminals.some((t) => t.name === shell.name)) continue;
-    const terminal = vscode.window.createTerminal(shell);
-    if (!shell.shellPath) terminal.show(true);
+    const terminal = createTerminal(shell.shellPath ? 'shell.prd' : 'shell.local', 'start', shell);
+    if (!shell.shellPath) showTerminal(terminal, 'shell.local', true);
     opened.set(shell.name, terminal);
     log(`shell restore: opened ${shell.name}`);
   }
@@ -3114,6 +3120,7 @@ function openShellTerminals(watch = SHELL_RECONNECT_MS, every = SHELL_RECONNECT_
     for (const [name, own] of opened) {
       if (!vscode.window.terminals.some((t) => t !== own && t.name === name)) continue;
       opened.delete(name);
+      terminalTrace?.write('dispose', own, { source: 'shell.duplicate' });
       own.dispose();
       log(`shell restore: closed the new ${name}, VS Code reconnected the earlier one`);
     }
@@ -3124,19 +3131,22 @@ function openShellTerminals(watch = SHELL_RECONNECT_MS, every = SHELL_RECONNECT_
 
 // A terminal that starts claude in an interactive shell, whose claude function
 // decides where the session runs.
-function claudeTerminal(cwd, args, env) {
+function claudeTerminal(cwd, args, env, source = 'claude.restore') {
   const line = ['claude', ...args].map((a) => /^[\w.-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`).join(' ');
-  return vscode.window.createTerminal({ cwd, ...(env && { env }), shellPath: '/bin/bash', shellArgs: ['-ic', line] });
+  return createTerminal(source, args[0] === '--resume' ? 'resume' : 'start',
+    { cwd, ...(env && { env }), shellPath: '/bin/bash', shellArgs: ['-ic', line] });
 }
 
 // New Claude Session (Ctrl+Shift+N): a new claude in the window's first folder,
 // with no PR, so its first prompt decides the PR.
-function newClaudeSession() {
+function newClaudeSession(arg) {
   if (!agentExecutable('claude')) {
     vscode.window.showErrorMessage('Minion HQ: the claude CLI is not on PATH or in ~/.local/bin');
     return;
   }
-  claudeTerminal(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir(), []).show();
+  const source = commandSource('claude.new', arg);
+  const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
+  showTerminal(claudeTerminal(cwd, [], undefined, source), source);
 }
 
 // The process start time of pid in clock ticks after boot, or null.
@@ -3173,7 +3183,7 @@ async function mapTmuxTerminals(tmux) {
     if (host === null || start === null || host - start < REATTACH_AGE_S * CLOCK_TICKS
       || reattachedClients.has(client.pid)) continue;
     reattachedClients.add(client.pid);
-    attachClaudeTmux(client.name);
+    attachClaudeTmux(client.name, 'claude.reconnect');
     cp.execFile(agentExecutable('tmux'), ['-L', 'claude', 'detach-client', '-t', client.tty], { env: process.env }, () => {});
     log(`claude tmux: attached ${client.name} again, its terminal came back from an earlier window`);
   }
@@ -3440,8 +3450,8 @@ const attachTerminals = new Set(); // the attach terminals that this window open
 const attachJob = (meta) => meta.jobId || meta.sessionId.slice(0, 8);
 
 // A terminal in the session's folder that runs `claude attach <job id>`.
-function attachTerminal(meta, claude, env) {
-  const terminal = vscode.window.createTerminal({ cwd: meta.cwd, shellPath: claude, shellArgs: ['attach', attachJob(meta)],
+function attachTerminal(meta, claude, env, source = 'claude.background') {
+  const terminal = createTerminal(source, 'attach', { cwd: meta.cwd, shellPath: claude, shellArgs: ['attach', attachJob(meta)],
     ...(env ? { env } : {}) });
   attachTerminals.add(terminal);
   return terminal;
@@ -3484,6 +3494,7 @@ async function closeLeftAttachTerminals() {
     try { args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); } catch { continue; }
     if (args[1] !== 'agents') continue;
     attachTerminals.delete(terminal);
+    terminalTrace?.write('dispose', terminal, { source: 'claude.left-attach' });
     terminal.dispose();
     log(`claude attach: closed ${terminal.creationOptions.shellArgs[1]}, its terminal left the session`);
   }
@@ -3557,7 +3568,7 @@ async function runUserRequest(request, kylie = KYLIE) {
     return log(`user run: ${command} not approved`);
   }
   // isTransient: VS Code never restores the terminal, so the command never runs twice.
-  vscode.window.createTerminal({ name: command, cwd: kylie, shellPath: '/bin/bash', isTransient: true,
+  createTerminal('ci.request', 'start', { name: command, cwd: kylie, shellPath: '/bin/bash', isTransient: true,
     shellArgs: ['-o', 'pipefail', '-lc', userRunLine(request, kylie)] });
   log(`user run: started ${command}`);
 }
@@ -3831,9 +3842,9 @@ class StatsViewProvider {
   }
 
   // What the Claude control of a PR row does; a failure shows an error.
-  async claudeControl(repo) {
+  async claudeControl(repo, source) {
     try {
-      await openClaude(repo);
+      await openClaude(repo, source);
     } catch (error) {
       log('claude: ' + repo.name + ': ' + error.message);
       vscode.window.showErrorMessage(`Could not open Claude for ${repo.name}: ${error.message}`);
@@ -3845,7 +3856,7 @@ class StatsViewProvider {
   // postponed, with no Claude terminal of the window and no agent at work in
   // it. A wip PR is left alone: its session works, also in the background.
   // Rows that the view did not show yet follow in repository order.
-  continueNextPr(open = repo => this.claudeControl(repo)) {
+  continueNextPr(open = repo => this.claudeControl(repo, 'claude.next.command')) {
     const busy = new Set(this.terminals().filter((t) => t.claude || t.codex).map((t) => t.repoPath));
     const repo = [...new Set([...this.rowOrder, ...this.repos])].map((p) => this.data.get(p))
       .find((r) => r && r.pr && !r.postponed && /^(blocked|ready-to-land)$/.test(r.pr.status)
@@ -3864,7 +3875,7 @@ class StatsViewProvider {
     const item = await vscode.window.showQuickPick(items, { title: 'Finish one PR with Codex' });
     if (!item) return;
     const repo = this.data.get(item.repo.repoPath);
-    if (eligible(repo)) await openCodex(repo, KYLIE, true);
+    if (eligible(repo)) await openCodex(repo, KYLIE, 'codex.finish');
     else vscode.window.showInformationMessage('This PR is no longer available to finish.');
   }
 
@@ -3912,7 +3923,9 @@ class StatsViewProvider {
       const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
       const codex = !!t.creationOptions?.env?.MINION_HQ_CODEX;
       const claude = !codex && runsClaude(t, look);
-      return { key, name: look.label, repoPath: terminalPr(t, look, prs), active: t === active, claude, ...(codex ? { codex } : {}),
+      const match = terminalMatch(t, look, prs);
+      terminalTrace?.state(t, match, codex ? 'codex' : claude ? 'claude' : 'other', look.label);
+      return { key, name: look.label, repoPath: match.row?.repoPath ?? null, active: t === active, claude, ...(codex ? { codex } : {}),
         fable: claude && /fable/i.test(terminalModel(t) || ''), pin: session ? SESSION_PIN + session.id : null };
     });
   }
@@ -3968,7 +3981,7 @@ class StatsViewProvider {
     } else if (m.type === 'terminal') {
       const list = this.terminalList;
       const terminal = list && vscode.window.terminals.find((t) => list.ids.get(t) === m.key);
-      if (terminal) terminal.show();
+      if (terminal) showTerminal(terminal, 'row');
     } else if (m.type === 'order') {
       if (this.terminalList && Array.isArray(m.keys)) this.terminalList.order = m.keys.filter((k) => typeof k === 'string');
       if (Array.isArray(m.paths)) this.rowOrder = m.paths;
@@ -4087,6 +4100,86 @@ function tmuxAttachOf(argv) {
 // The terminals that the user works in. An extension can create a terminal
 // with hideFromUser, such as the «install» terminal in which Remote-SSH holds
 // the window's SSH connection on the laptop; the rows and the cycling skip it.
+// Write only fixed event names, identifiers and state to the existing output
+// channel. A VS Code open event alone carries no reliable launch source.
+let terminalTrace;
+class TerminalTrace {
+  constructor(list) {
+    this.list = list;
+    this.states = new WeakMap();
+    this.interacted = new WeakSet();
+    this.threads = new WeakMap();
+    for (const t of userTerminals()) this.open(t, 'present');
+  }
+
+  open(t, event) {
+    const interacted = t.state?.isInteractedWith;
+    if (interacted) this.interacted.add(t);
+    this.write(event, t, { active: t === vscode.window.activeTerminal, interacted });
+  }
+
+  interaction(t) {
+    if (!t.state?.isInteractedWith || this.interacted.has(t)) return;
+    this.interacted.add(t);
+    this.write('interaction', t);
+  }
+
+  thread(t, file) {
+    const thread = CODEX_LOG.exec(file)?.[1];
+    if (!t || !thread || this.threads.get(t) === thread) return;
+    this.threads.set(t, thread);
+    this.write('thread', t, { thread });
+  }
+
+  id(t) {
+    return t && !t.creationOptions?.hideFromUser ? this.list.key(t) : null;
+  }
+
+  write(event, t, fields) {
+    if (t?.creationOptions?.hideFromUser) return;
+    const key = t?.creationOptions?.env?.MINION_HQ_CODEX;
+    const pane = /^(new-[0-9a-f]{16}|pr-[1-9]\d*)$/.test(key) ? key : undefined;
+    try {
+      log('terminal ' + JSON.stringify({ at: new Date().toISOString(), host: process.pid,
+        event, id: this.id(t), pane, ...fields }));
+    } catch { /* A closed output channel must not interrupt a terminal action. */ }
+  }
+
+  state(t, match, agent, label) {
+    const pr = match.row?.pr.serial ?? null;
+    const activity = BUSY_TITLE.test(label) ? 'busy' : 'idle';
+    const signature = [agent, pr, match.via, activity].join('/');
+    if (this.states.get(t) === signature) return;
+    this.states.set(t, signature);
+    this.write('state', t, { agent, pr, via: match.via, activity });
+  }
+}
+
+// The manifest tags only our default bindings. An untagged command might
+// come from the palette, another extension or a custom binding.
+function commandSource(name, arg) {
+  return name + (arg?.minionShortcut === true ? '.binding' : '.command');
+}
+
+function createTerminal(source, mode, options) {
+  const from = terminalTrace?.id(vscode.window.activeTerminal);
+  let t;
+  try {
+    t = vscode.window.createTerminal(options);
+  } catch (error) {
+    terminalTrace?.write('create-failed', null, { source, mode, from });
+    throw error;
+  }
+  terminalTrace?.write('create', t, { source, mode, from, focused: vscode.window.state?.focused });
+  return t;
+}
+
+function showTerminal(t, source, preserveFocus) {
+  terminalTrace?.write('show', t, { source, preserveFocus: !!preserveFocus,
+    from: terminalTrace.id(vscode.window.activeTerminal) });
+  return t.show(preserveFocus);
+}
+
 function userTerminals() {
   return vscode.window.terminals.filter((t) => !(t.creationOptions && t.creationOptions.hideFromUser));
 }
@@ -4133,18 +4226,22 @@ class TerminalList {
       const row = (key) => all.find((t) => t !== terminal && this.ids.get(t) === key);
       const rows = [...this.order.slice(at + 1), ...this.order.slice(0, at).reverse()].map(row).filter(Boolean);
       const next = rows.find((t) => this.idle(t)) || rows[0];
-      if (next) next.show();
+      if (next) showTerminal(next, 'after-close');
     });
+  }
+
+  key(terminal) {
+    if (!this.ids.has(terminal)) this.ids.set(terminal, 'terminal-' + ++this.count);
+    return this.ids.get(terminal);
   }
 
   // A terminal's key; the first call also asks for its process id.
   track(terminal) {
-    if (!this.ids.has(terminal)) this.ids.set(terminal, 'terminal-' + ++this.count);
     if (!this.pids.has(terminal)) {
       this.pids.set(terminal, 0);
       Promise.resolve(terminal.processId).then((pid) => this.pids.set(terminal, pid || 0), () => {});
     }
-    return this.ids.get(terminal);
+    return this.key(terminal);
   }
 
   // Ctrl+PageDown and Ctrl+PageUp in a terminal show the next idle terminal
@@ -4166,7 +4263,7 @@ class TerminalList {
         const t = rows[(((start + step * i) % rows.length) + rows.length) % rows.length];
         if (t === from || !this.idle(t)) continue;
         this.switched = { path: [...(unreported ? s.path : [active]), t], at: Date.now() };
-        return t.show();
+        return showTerminal(t, step > 0 ? 'next' : 'previous');
       }
     });
   }
@@ -4276,43 +4373,75 @@ function runsClaude(terminal, look) {
 // session, or in whose worktree it runs. The window's shells have none, so they
 // stay in the terminal rows.
 function terminalPr(terminal, look, prs) {
-  if (SHELL_TERMINALS.some((s) => s.name === terminal.name)) return null;
-  const env = (terminal.creationOptions && terminal.creationOptions.env) || {};
-  const opened = env.MINION_HQ_CLAUDE_PR || env.MINION_HQ_CODEX_PR;
-  if (opened && prs.some((r) => r.repoPath === opened)) return opened;
-  const m = /^[^\p{L}\p{N}]*(?:(?:claude|codex)\s+)?pr[- ]?(\d+)\b/iu.exec(look.label || '');
-  const named = m && prs.find((r) => r.pr.serial === +m[1]);
-  if (named) return named.repoPath;
-  const cwd = look.cwd && look.cwd.replace(/ \(deleted\)$/, ''); // the folder of a landed PR is gone
-  const home = cwd && prs.find((r) => cwd === r.repoPath || cwd.startsWith(r.repoPath + '/'));
-  return home ? home.repoPath : null;
+  return terminalMatch(terminal, look, prs).row?.repoPath ?? null;
 }
 
-function activate(context) {
-  const terminalList = new TerminalList();
-  const provider = new StatsViewProvider();
-  provider.terminalList = terminalList;
-  provider.store = context.globalState;
+function terminalMatch(terminal, look, prs) {
+  if (SHELL_TERMINALS.some((s) => s.name === terminal.name)) return { via: 'shell' };
+  const env = (terminal.creationOptions && terminal.creationOptions.env) || {};
+  const opened = env.MINION_HQ_CLAUDE_PR || env.MINION_HQ_CODEX_PR;
+  const owner = opened && prs.find((r) => r.repoPath === opened);
+  if (owner) return { row: owner, via: 'launch' };
+  const m = /^[^\p{L}\p{N}]*(?:(?:claude|codex)\s+)?pr[- ]?(\d+)\b/iu.exec(look.label || '');
+  const named = m && prs.find((r) => r.pr.serial === +m[1]);
+  if (named) return { row: named, via: 'title' };
+  const cwd = look.cwd && look.cwd.replace(/ \(deleted\)$/, ''); // the folder of a landed PR is gone
+  const home = cwd && prs.find((r) => cwd === r.repoPath || cwd.startsWith(r.repoPath + '/'));
+  if (home) return { row: home, via: 'folder' };
+  return { via: opened || m ? 'missing-row' : 'no-match' };
+}
+
+function registerTerminals(context, provider) {
+  const terminalList = provider.terminalList;
+  terminalTrace = new TerminalTrace(terminalList);
+  if (vscode.window.onDidChangeTerminalState) {
+    context.subscriptions.push(vscode.window.onDidChangeTerminalState(t => terminalTrace.interaction(t)));
+  }
   const prompts = provider.prompts = new CodexPrompts(provider);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(PROMPTS_VIEW, prompts));
   prompts.select(vscode.window.activeTerminal);
   context.subscriptions.push(...terminalList.commands(),
-    vscode.window.onDidOpenTerminal(() => provider.pushTerminals()),
-    vscode.window.onDidCloseTerminal((t) => { deploymentWaits.delete(t.creationOptions?.env?.MINION_HQ_CODEX); terminalList.closed(t); provider.pushTerminals(); }),
-    vscode.window.onDidChangeActiveTerminal((t) => { terminalList.activeChanged(t); prompts.select(t); provider.pushTerminals(); }),
+    vscode.window.onDidOpenTerminal(t => {
+      terminalTrace.open(t, 'open');
+      provider.pushTerminals();
+    }),
+    vscode.window.onDidCloseTerminal(t => {
+      const exit = t.exitStatus;
+      terminalTrace.write('close', t, { reason: vscode.TerminalExitReason?.[exit?.reason] ?? exit?.reason, code: exit?.code });
+      deploymentWaits.delete(t.creationOptions?.env?.MINION_HQ_CODEX);
+      terminalList.closed(t);
+      provider.pushTerminals();
+    }),
+    vscode.window.onDidChangeActiveTerminal(t => {
+      terminalTrace.write('active', t, { from: terminalTrace.id(terminalList.active) });
+      terminalList.activeChanged(t);
+      prompts.select(t);
+      provider.pushTerminals();
+    }),
     { dispose: () => clearInterval(provider.terminalTimer) });
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', newClaudeSession));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.finish', () => provider.finishCodex()));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.new',
+    arg => openCodex(null, KYLIE, commandSource('codex.new', arg))));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.continueNext', () =>
+    provider.continueNextPr(repo => openCodex(repo, KYLIE, 'codex.next'))));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.wait', toggleCodexWait));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.minion', () => openCodex(null, '/home/azrael/vscode-minion-hq', 'codex.minion')));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.business', () => openCodex(null, '/home/azrael/business-operations', 'codex.business')));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.continueNext', arg =>
+    provider.continueNextPr(repo => provider.claudeControl(repo, commandSource('claude.next', arg)))));
+  return prompts;
+}
+
+function activate(context) {
+  const provider = new StatsViewProvider();
+  provider.terminalList = new TerminalList();
+  provider.store = context.globalState;
+  const prompts = registerTerminals(context, provider);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('scmDiffStats', provider));
   vscode.commands.executeCommand('setContext', 'scmDiffStats.loading', provider.loading);
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.loading', () => {}));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.refresh', () => provider.refresh()));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', newClaudeSession));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.finish', () => provider.finishCodex()));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.new', () => openCodex(null)));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.continueNext', () => provider.continueNextPr(openCodex)));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.wait', toggleCodexWait));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.minion', () => openCodex(null, '/home/azrael/vscode-minion-hq')));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.business', () => openCodex(null, '/home/azrael/business-operations')));
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.continueNext', () => provider.continueNextPr()));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.collapseAll', () => provider.setExpansion('collapse')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.expandAll', () => provider.setExpansion('expand')));
   vscode.commands.executeCommand('setContext', 'scmDiffStats.byPr', provider.byPr());

@@ -52,6 +52,21 @@ For a follow-up, focus the Codex PR terminal and choose Toggle Codex
 Continuation after Deployment. Keep the window and terminal open. Run
 the command again to cancel. See [Codex sessions](CONTRACT.md#codex-sessions).
 
+## Trace a terminal
+
+In VS Code, open **View → Output** and select **Minion HQ**. Filter for
+`terminal `. Follow the same `host` and `id` in one window, or the Codex
+`pane` across restarts. Each line has a UTC timestamp.
+
+A `create` event gives the Minion HQ source and requested operation.
+For example, `codex.new.binding` carries the default shortcut marker.
+`codex.new.command` has no marker and `codex.restore` attaches an existing
+session. An `open` event without a matching `create` gives no launch source.
+`show` records a request. `active` records the switch that VS Code reports.
+`interaction` marks the first reported interaction without its contents.
+`state` gives the activity and the reason for the PR match. A null PR with
+`no-match` means that no launch assignment, title prefix or folder matched.
+
 ## Install
 
 Run `./build.sh` to package and install locally with the profile checks described below. Use `./build.sh --package-only` only when a package without installation is needed.

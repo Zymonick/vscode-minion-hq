@@ -571,6 +571,18 @@ Minion HQ uses `MINION_HQ_CODEX` to find the exact session on the
 `minion-codex` socket, also for a new terminal that runs `tmux new-session -A`.
 The row keeps the terminal name until the pane supplies a title. It shows
 the Codex spinner at work and one `✳` before the title at idle.
+
+While a Codex terminal runs Kylie's `$wait N`, its mark replaces the spinner
+with `⏰`. As in Claude, a `status_ready` marker on the target PR changes the
+mark to `✳` so the idle terminal keys reach it. The helper still waits for
+the land. When the helper exits, the pane title controls the mark again.
+The existing agent scan matches the live wait script and its `CODEX_THREAD_ID`
+to a loaded thread. Use the pane process for a dedicated thread. On a shared
+server, require one loaded thread with the same PR number at the start of
+the title or the same full non-PR title. Leave ambiguous marks alone.
+This changes only the Minion HQ terminal mark and navigation. It sends no
+prompt and changes no PR status.
+
 VS Code reports no name change to extensions, so a visible
 Minion HQ view compares the terminals and reads these panes with one `tmux
 list-panes -a` for each socket each second, and posts only a change; a read

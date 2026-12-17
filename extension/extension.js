@@ -2103,8 +2103,23 @@ function procStat(pid) {
   return { ppid: +f[1], start: f[19] };
 }
 
+// Only the live helper establishes a PR wait. A prompt can mention the skill
+// without running it, and the turn continues after the helper exits.
+function codexWait(cmd, environ, worktrees = path.dirname(CI_DIR)) {
+  if (cmd.length !== 4 || cmd[1] !== '-I'
+      || cmd[2] !== KYLIE + '/.agents/skills/wait/scripts/wait.py') return null;
+  const serial = /^(?:pr-)?([1-9]\d*)$/.exec(cmd[3])?.[1];
+  if (!serial) return null;
+  try {
+    const id = /(?:^|\0)CODEX_THREAD_ID=([^\0]+)/.exec(fs.readFileSync(environ, 'utf8'))?.[1];
+    if (!id) return null;
+    const files = fs.readdirSync(path.join(worktrees, 'pr-' + serial));
+    return [id, files.some(f => /^status_ready(?:-[a-z0-9._-]+)?$/.test(f)) ? '✳' : '⏰'];
+  } catch { return null; } // the process or target has gone
+}
+
 // The claude and codex processes of the machine.
-function agentProcesses() {
+function agentProcesses(waits) {
   const candidates = [];
   let pids = [];
   try { pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch { return candidates; }
@@ -2120,7 +2135,13 @@ function agentProcesses() {
     let kind = null;
     if (exe === 'claude' || cmd[0].includes('native-binary/claude')) kind = 'claude';
     else if (exe === 'codex') kind = 'codex';
-    else continue;
+    else {
+      if (waits && exe === 'python3') {
+        const wait = codexWait(cmd, '/proc/' + pid + '/environ');
+        if (wait) waits.push(wait);
+      }
+      continue;
+    }
     candidates.push({ pid: +pid, ppid, kind, cwd, start, server: cmd.includes('app-server') });
   }
   return candidates;
@@ -2562,13 +2583,36 @@ vscode.postMessage('ready');
 </script></body></html>`;
 }
 
+function codexPaneTitle(label) {
+  return label.replace(/^[⠀-⣿]\s+/, '').replace(/ \| [^|]+$/, '');
+}
+
+// Codex can truncate a pane title after the PR number. For a wait mark
+// the complete PR number identifies the row. Other titles must match in full.
+function waitTitle(title) {
+  return /^pr-[1-9]\d*\b/.exec(title)?.[0] || title;
+}
+
+function codexWaitMarks(waits, logs, index) {
+  const marks = new Map();
+  if (!waits.length) return marks;
+  const byThread = new Map(waits), names = promptNames(index);
+  for (const [file, pid] of logs) {
+    const id = CODEX_LOG.exec(file)[1];
+    const key = pid || waitTitle(names.get(id));
+    // Never choose between two loaded threads with the same identity.
+    if (key) marks.set(key, marks.has(key) ? null : byThread.get(id));
+  }
+  return marks;
+}
+
 // A dedicated Codex process holds its own rollout. A shared app server
 // holds many, so require one exact thread name from the Codex index there.
 function promptFile(pane, logs, names) {
   if (!pane?.pid || !logs.size) return null;
   const own = [...logs].filter(([, pid]) => pid === pane.pid);
   if (own.length === 1) return own[0][0];
-  const title = pane.title.replace(/^[⠀-⣿]\s+/, '').replace(/ \| [^|]+$/, '');
+  const title = codexPaneTitle(pane.title);
   if (!title) return null;
   const ids = [...names].filter(([, name]) => name === title);
   if (ids.length !== 1) return null;
@@ -2751,10 +2795,11 @@ class Prompts {
   }
 
   // The server may hold logs for several terminals. Its pid is not a pane id.
-  loaded(procs, logs) {
+  loaded(procs, logs, waits = []) {
     const servers = new Set(procs.filter(p => p.server).map(p => p.pid));
     this.logs = new Map();
     for (const [file, pid] of logs) this.logs.set(file, servers.has(pid) ? null : pid);
+    this.provider.terminalList.waitMarks = codexWaitMarks(waits, this.logs, this.index);
   }
 
   resolveWebviewView(view) {
@@ -4348,6 +4393,7 @@ class TerminalList {
   constructor() {
     this.pids = new WeakMap();
     this.attaches = new WeakMap(); // the tmux pane that a terminal's own process attaches, or null
+    this.waitMarks = new Map();
     this.panes = new Map(); // socket arguments + '\n' + target → { title, cwd }
     this.reading = false;
     this.readAt = 0; // when the last read of the panes ended
@@ -4456,8 +4502,14 @@ class TerminalList {
     const pid = this.pids.get(terminal);
     let label = (pane && pane.title) || terminal.name, cwd = (pane && pane.cwd) || '';
     // Codex drops its spinner when idle. Leave the launch name alone until a title arrives.
-    if (pane?.title && terminal.creationOptions?.env?.MINION_HQ_CODEX
-        && !BUSY_TITLE.test(label) && !label.startsWith('✳')) label = '✳ ' + label;
+    if (pane?.title && terminal.creationOptions?.env?.MINION_HQ_CODEX) {
+      if (this.waitMarks.size && /^[⠀-⣿]/u.test(label)) {
+        const key = this.waitMarks.has(pane.pid) ? pane.pid : waitTitle(codexPaneTitle(label));
+        const mark = this.waitMarks.get(key);
+        if (mark) label = mark + label.slice(1);
+      }
+      if (!BUSY_TITLE.test(label) && !label.startsWith('✳')) label = '✳ ' + label;
+    }
     if (pid) {
       if (!cwd) try { cwd = fs.readlinkSync(`/proc/${pid}/cwd`); } catch {}
       if (!label) try { label = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch {}
@@ -4770,14 +4822,17 @@ function activate(context) {
     }
   };
 
-  const initial = agentProcesses();
-  provider.refreshQueue(initial);
-  prompts.loaded(initial, codexLogs(initial));
-  const agentPoll = setInterval(() => {
-    const procs = agentProcesses();
+  const scanProcesses = () => {
+    const waits = [];
+    const procs = agentProcesses(waits);
     provider.refreshQueue(procs);
     const logs = codexLogs(procs);
-    prompts.loaded(procs, logs);
+    prompts.loaded(procs, logs, waits);
+    return { procs, logs };
+  };
+  scanProcesses();
+  const agentPoll = setInterval(() => {
+    const { procs, logs } = scanProcesses();
     const a = scanAgents(provider.repos, procs, logs);
     if (JSON.stringify(a) !== JSON.stringify(provider.agents)) {
       provider.agents = a;

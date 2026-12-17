@@ -28,7 +28,7 @@ function fixture(t) {
     setInterval: fn => { intervals.add(fn); return fn; }, clearInterval: fn => intervals.delete(fn),
   };
   const api = vm.runInNewContext(source +
-    '\n({ Prompts, PromptLog, promptFile, promptNames, StatsViewProvider, TerminalList, PROMPTS_VIEW });', context);
+    '\n({ Prompts, PromptLog, promptFile, promptNames, StatsViewProvider, TerminalList, PROMPTS_VIEW, codexWait });', context);
   const provider = new api.StatsViewProvider();
   provider.terminalList = new api.TerminalList();
   provider.terminalList.readPanes = done => done();
@@ -188,4 +188,55 @@ test('new and restored panes keep their pid, path and tabs in the title', async 
   assert.deepEqual(plain(active.panes.get('-L minion-codex\n=new-0')), {pid:123,cwd:'/home/user',title:'A\tB'});
   assert.equal(active.panes.get('-L minion-codex\n=new-1').pid,456);
   assert.deepEqual(plain(active.paneOf(terminals[0])),plain(list.paneOf(terminals[0])));
+});
+
+test('a Codex PR wait follows the target and ends with the helper', t => {
+  const {codexWait, home, panel, files, provider, terminals} = fixture(t);
+  const list = provider.terminalList;
+  const pane = list.panes.get('-L minion-codex\n=new-0');
+  pane.title = '⠙ pr-1778 goodsin (->pr-1752) [checks outdated]... | kylie';
+  const second = list.panes.get('-L minion-codex\n=new-1');
+  second.title = '⠙ Assess PR-1752 deployment safety | kylie';
+  const index = path.join(home, 'session_index.jsonl');
+  const rename = (i, thread_name) => fs.appendFileSync(index, JSON.stringify({id:ids[i],thread_name})+'\n');
+  rename(0, 'pr-1778 goodsin (->pr-1752) [checks outdated] piece code seasons');
+  rename(1, 'Assess PR-1752 deployment safety');
+  const marks = () => terminals.map(term => list.look(term).label[0]);
+  const scan = (waits, shared=true) => panel.loaded(shared ? [{pid:7,server:true}] : [],
+    new Map(files.map((file,i) => [file, shared ? 7 : i+1])), waits);
+  const script = '/home/azrael/kylie/.agents/skills/wait/scripts/wait.py';
+  const target = path.join(home, 'pr-1752');
+  fs.mkdirSync(target);
+  const env = path.join(home,'environ');
+  fs.writeFileSync(env, 'OTHER=a\0CODEX_THREAD_ID=' + ids[0] + '\0');
+  const wait = (args, file=env) => codexWait(['python3','-I',...args], file, home);
+  assert.equal(wait([script, '1752', '2']), null);
+  assert.equal(wait(['other.py', '1752']), null);
+  assert.equal(wait([script, '../1752']), null);
+  assert.equal(wait([script, '17520']), null, 'no remaining worktree');
+  assert.equal(wait([script, '1752'], env + '.missing'), null);
+  const first = wait([script, '1752']);
+  scan([first]);
+  assert.deepEqual(marks(), ['⏰','⠙']);
+  assert.equal(list.idle(terminals[0]), false);
+  fs.writeFileSync(path.join(target,'status_ready'), '');
+  scan([wait([script, 'pr-1752'])]);
+  assert.deepEqual(marks(), ['✳','⠙']);
+  assert.equal(list.idle(terminals[0]), true);
+  fs.unlinkSync(path.join(target,'status_ready'));
+  fs.writeFileSync(env, 'CODEX_THREAD_ID=' + ids[1] + '\0');
+  scan([first, wait([script, '1752'])]);
+  assert.deepEqual(marks(), ['⏰','⏰'], 'both terminals can wait for the same PR');
+  scan([wait([script, '1752'])]);
+  assert.deepEqual(marks(), ['⠙','⏰']);
+  rename(0, 'Assess PR-1752 deployment safety');
+  scan([wait([script, '1752'])]);
+  assert.deepEqual(marks(), ['⠙','⠙'], 'ambiguous shared name');
+  scan([wait([script, '1752'])], false);
+  assert.deepEqual(marks(), ['⠙','⏰'], 'a dedicated pane has a unique process');
+  scan([]);
+  assert.deepEqual(marks(), ['⠙','⠙'], 'work continues after landing');
+  second.title = 'Assess PR-1752 deployment safety | kylie';
+  scan([wait([script, '1752'])], false);
+  assert.deepEqual(marks(), ['⠙','✳'], 'idle after cancellation even before the next process scan');
 });

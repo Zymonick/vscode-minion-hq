@@ -2,7 +2,7 @@
   "name": "scm-diff-stats",
   "displayName": "Minion HQ",
   "description": "A command center for your worktrees, diffs, and branch tools.",
-  "version": "0.13.126",
+  "version": "0.13.127",
   "icon": "media/minion-hq.png",
   "publisher": "simon",
   "engines": {
@@ -23,9 +23,24 @@
           "title": "Minion HQ",
           "icon": "media/diff-stats.svg"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "minionCodexPrompts",
+          "title": "Codex Prompts",
+          "icon": "media/diff-stats.svg"
+        }
       ]
     },
     "views": {
+      "minionCodexPrompts": [
+        {
+          "type": "webview",
+          "id": "scmDiffStats.codex.prompts",
+          "name": "Codex Prompts",
+          "when": "scmDiffStats.codexActive"
+        }
+      ],
       "diffStats": [
         {
           "type": "webview",

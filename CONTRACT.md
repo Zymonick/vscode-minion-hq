@@ -324,6 +324,27 @@ confirms that the release contains the PR. Consume the request before
 queueing the prompt in the original thread. A failure requires a manual
 check. The window holds no timer or permanent wait record for this action.
 
+### Codex Prompts
+
+When the active terminal is a new or restored Minion HQ Codex terminal,
+show Codex Prompts in the secondary side bar and keep focus in the terminal.
+Clear the list on a switch. Hide this view for Claude, shells and no active
+terminal. Leave the Claude Prompts plugin and other views alone.
+
+Use the pane process to identify one loaded thread. For a shared server,
+require a unique exact thread name in the Codex index and a loaded log.
+Never pick the newest log or use a partial title. While the choice is
+unclear, show no prompts. Use the existing agent scan and the terminal
+timer, shared by both visible views. A hidden prompts view reads no log.
+
+List the user prompts of the thread in order, with numbers and local times.
+Show at most three lines until a click expands the text. A second click
+collapses it. Treat text as plain text. Never send input to the terminal.
+Exclude instructions, replies, tool results and subagent logs. Follow new
+prompts at the end, and keep the position of a reader above the end.
+Read complete new records after the initial read. A rewind removes the
+reverted turns. Keep the list in memory only.
+
 ## Claude per PR
 
 Every PR row with a worktree carries one Claude control while no Claude or Codex

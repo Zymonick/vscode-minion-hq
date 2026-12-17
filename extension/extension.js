@@ -2126,12 +2126,11 @@ function agentProcesses() {
   return candidates;
 }
 
-function scanAgents(repoPaths, candidates = agentProcesses()) {
+function scanAgents(repoPaths, candidates = agentProcesses(), logs = codexLogs(candidates)) {
   // agent processes (claude/codex) attributed to the repo they work in
   const map = {};
   // one session = one badge: drop children whose parent is itself an agent process
   const agentPids = new Set(candidates.map((c) => c.pid));
-  const logs = codexLogs(candidates);
   // An app server without a loaded thread, such as the helper that a Codex
   // review leaves behind after its Claude session ends, does not work.
   const loaded = new Set(logs.values());
@@ -2452,6 +2451,258 @@ function queueSummary(q, now) {
 
 // Codex runs in a separate tmux server. The PR number identifies the pane
 // across a remote reconnect, even when the worktree has since been removed.
+function promptsHtml() {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  return `<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
+<style nonce="${nonce}">
+body { padding: 0; margin: 0; font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-sideBar-foreground); }
+#notice { margin: 12px; color: var(--vscode-descriptionForeground); }
+ol { list-style: none; padding: 0; margin: 0; }
+li { padding: 9px 12px 11px; border-bottom: 1px solid var(--vscode-widget-border, transparent); }
+li:hover { background: var(--vscode-list-hoverBackground); }
+li:last-child { box-shadow: inset 2px 0 var(--vscode-focusBorder); }
+button { cursor: pointer; display: block; padding: 0; border: 0; width: 100%; text-align: left;
+  font: inherit; color: inherit; background: transparent; }
+button:disabled { cursor: text; }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 3px; }
+.meta { display: flex; align-items: baseline; gap: 8px; font-size: 0.92em; color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums; margin-bottom: 4px; }
+b { color: var(--vscode-textLink-foreground); }
+[aria-expanded] .meta::after { content: '›'; margin-left: auto; }
+[aria-expanded=true] .meta::after { transform: rotate(90deg); }
+.prompt { display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; user-select: text; }
+button:not([aria-expanded=true]) .prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+</style></head>
+<body>
+<p id="notice" role="status">Waiting for Codex…</p>
+<ol aria-label="Prompts"></ol>
+<script nonce="${nonce}">
+const vscode = acquireVsCodeApi();
+const list = document.querySelector('ol'), notice = document.getElementById('notice');
+const clock = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+// Only long rows have a disclosure. A resize can change which rows fit.
+const sizes = new ResizeObserver(entries => {
+  for (const {target} of entries) {
+    const button = target.parentElement;
+    if (!button || button.getAttribute('aria-expanded') === 'true') continue;
+    button.disabled = target.scrollHeight <= target.clientHeight;
+    if (button.disabled) button.removeAttribute('aria-expanded');
+    else button.setAttribute('aria-expanded', 'false');
+  }
+});
+function row({ text, at }, n) {
+  const li = document.createElement('li'), button = document.createElement('button');
+  const meta = document.createElement('span'), number = document.createElement('b'), content = document.createElement('span');
+  meta.className = 'meta';
+  number.textContent = '#' + n;
+  meta.append(number, Number.isFinite(Date.parse(at)) ? clock.format(new Date(at)) : '');
+  content.className = 'prompt';
+  content.textContent = text;
+  button.append(meta, content);
+  sizes.observe(content);
+  button.addEventListener('click', () => {
+    if (!window.getSelection().isCollapsed) return;
+    button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+  });
+  li.append(button);
+  return li;
+}
+window.addEventListener('message', ({data}) => {
+  const follow = data.reset || document.documentElement.scrollHeight - window.scrollY - innerHeight < 32;
+  if (data.reset) { sizes.disconnect(); list.replaceChildren(); }
+  notice.textContent = data.notice || '';
+  notice.hidden = !data.notice;
+  for (const item of data.rows) list.append(row(item, list.childElementCount + 1));
+  if (follow) window.scrollTo(0, document.documentElement.scrollHeight);
+});
+vscode.postMessage('ready');
+</script></body></html>`;
+}
+
+// A dedicated Codex process holds its own rollout. A shared app server
+// holds many, so require one exact thread name from the Codex index there.
+function promptFile(pane, logs, names) {
+  if (!pane?.pid || !logs.size) return null;
+  const own = [...logs].filter(([, pid]) => pid === pane.pid);
+  if (own.length === 1) return own[0][0];
+  const title = pane.title.replace(/^[⠀-⣿]\s+/, '').replace(/ \| [^|]+$/, '');
+  if (!title) return null;
+  const ids = [...names].filter(([, name]) => name === title);
+  if (ids.length !== 1) return null;
+  const candidates = own.length ? own : [...logs].filter(([, pid]) => pid === null);
+  const matches = candidates.filter(([file]) => CODEX_LOG.exec(file)[1] === ids[0][0]);
+  return matches.length === 1 ? matches[0][0] : null;
+}
+
+function promptNames(index) {
+  const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'session_index.jsonl');
+  try {
+    const { mtimeMs, size } = fs.statSync(file);
+    if (index.size !== size || index.mtimeMs !== mtimeMs) {
+      const names = new Map();
+      for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        try {
+          const { id, thread_name } = JSON.parse(line);
+          names.set(id, thread_name);
+        } catch { /* a partial or damaged record */ }
+      }
+      Object.assign(index, { names, size, mtimeMs });
+    }
+    return index.names;
+  } catch { return new Map(); }
+}
+
+// Consume only complete records. A user-role response_item may be injected
+// context or a duplicate of the human input, so it is never a prompt.
+class PromptLog {
+  constructor(file) {
+    this.file = file;
+    this.offset = 0;
+    this.rows = [];
+    this.reset = true;
+  }
+
+  record(line) {
+    if (this.offset === 0 && line.includes('"session_meta"')) {
+      try {
+        const meta = JSON.parse(line);
+        if (meta.type === 'session_meta' && (meta.payload?.source?.subagent || meta.payload?.thread_source === 'subagent')) {
+          this.subagent = true;
+        }
+      } catch { /* malformed header */ }
+    }
+    if (this.subagent || !line.includes('"event_msg"') || !/"(UserMessage|user_message|thread_rolled_back)"/.test(line)) return;
+    let event;
+    try { event = JSON.parse(line); } catch { return; }
+    if (event?.type !== 'event_msg') return;
+    const { payload: p, timestamp: at } = event;
+    if (p?.type === 'thread_rolled_back' && Number.isSafeInteger(p.num_turns)) {
+      for (let i = 0; i < p.num_turns && this.rows.length; i++) {
+        const turn = this.rows.pop().turn;
+        while (turn && this.rows.at(-1)?.turn === turn) this.rows.pop();
+      }
+      this.reset = true;
+    } else if (p?.type === 'item_completed' && p.item?.type === 'UserMessage' && Array.isArray(p.item.content)) {
+      const text = p.item.content.map(part => part?.type === 'text' ? part.text
+        : /image/i.test(part?.type) ? '[Image]' : part?.name).filter(Boolean).join('\n');
+      this.rows.push({ at, text: text || '[Attachment]', turn: p.turn_id });
+    } else if (p?.type === 'user_message' && typeof p.message === 'string') {
+      this.rows.push({ at, text: p.message || '[Attachment]' });
+    }
+  }
+
+  async read() {
+    const { size, ino } = await fs.promises.stat(this.file);
+    if (this.ino !== ino || size < this.offset) {
+      this.ino = ino;
+      this.subagent = false;
+      this.rows = [];
+      this.offset = 0;
+      this.reset = true;
+    }
+    const start = this.rows.length;
+    if (size > this.offset) {
+      let tail = '';
+      const stream = fs.createReadStream(this.file, { start: this.offset, end: size - 1, encoding: 'utf8' });
+      for await (const chunk of stream) {
+        const lines = (tail + chunk).split('\n');
+        tail = lines.pop();
+        for (const line of lines) {
+          this.record(line);
+          this.offset += Buffer.byteLength(line) + 1;
+        }
+      }
+    }
+    if (!this.reset && this.rows.length === start) return null;
+    const rows = this.rows.slice(this.reset ? 0 : start).map(({text, at}) => ({text, at}));
+    const reset = this.reset;
+    this.reset = false;
+    return { reset, rows, notice: this.rows.length ? '' : 'No prompts yet.' };
+  }
+}
+
+const PROMPTS_VIEW = 'scmDiffStats.codex.prompts';
+
+class CodexPrompts {
+  constructor(provider) {
+    this.provider = provider;
+    this.logs = new Map();
+    this.index = {};
+  }
+
+  // The server may hold logs for several terminals. Its pid is not a pane id.
+  loaded(procs, logs) {
+    const servers = new Set(procs.filter(p => p.server).map(p => p.pid));
+    this.logs = new Map();
+    for (const [file, pid] of logs) this.logs.set(file, servers.has(pid) ? null : pid);
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true, localResourceRoots: [] };
+    view.webview.onDidReceiveMessage(message => {
+      if (message === 'ready' && view === this.view) {
+        this.log = null;
+        this.refresh();
+      }
+    });
+    view.onDidChangeVisibility(() => {
+      if (!view.visible) this.log = null;
+      this.provider.updateTerminalWatch();
+    });
+    view.onDidDispose(() => {
+      if (this.view !== view) return;
+      this.view = null;
+      this.log = null;
+      this.provider.updateTerminalWatch();
+    });
+    view.webview.html = promptsHtml();
+    this.provider.updateTerminalWatch();
+  }
+
+  async select(terminal) {
+    const key = terminal?.creationOptions?.env?.MINION_HQ_CODEX;
+    this.key = key;
+    this.log = null;
+    this.clear();
+    await vscode.commands.executeCommand('setContext', 'scmDiffStats.codexActive', !!key);
+    if (!key || key !== this.key) return;
+    if (!this.view?.visible) {
+      await vscode.commands.executeCommand(PROMPTS_VIEW + '.focus', { preserveFocus: true });
+    }
+    this.refresh();
+  }
+
+  clear() {
+    if (this.view?.visible) this.view.webview.postMessage({ reset: true, rows: [], notice: 'Waiting for a unique Codex thread…' });
+  }
+
+  async refresh() {
+    if (!this.view?.visible || !this.key) return;
+    const pane = this.provider.terminalList.panes.get('-L ' + CODEX_SOCKET + '\n=' + this.key);
+    const file = promptFile(pane, this.logs, promptNames(this.index));
+    if (file !== (this.log?.file || null)) {
+      if (this.log) this.clear();
+      this.log = file ? new PromptLog(file) : null;
+    }
+    const log = this.log;
+    if (!log || log.reading) return;
+    log.reading = true;
+    try {
+      const update = await log.read();
+      if (log === this.log && update && this.view?.visible) this.view.webview.postMessage(update);
+    } catch {
+      if (log === this.log) {
+        this.log = null;
+        this.clear();
+      }
+    } finally { log.reading = false; }
+  }
+}
+
 const CODEX_SOCKET = 'minion-codex';
 const openingCodex = new Set();
 
@@ -3676,22 +3927,25 @@ class StatsViewProvider {
     this.view.webview.postMessage({ type: 'terminals', terminals });
   }
 
-  // Only a visible view compares the terminals and reads their tmux pane
-  // titles each second.
+  // Both views share one read per socket, even if only the prompts are visible.
   watchTerminals(view) {
+    view.onDidChangeVisibility?.(() => this.updateTerminalWatch());
+    this.updateTerminalWatch();
+  }
+
+  updateTerminalWatch() {
+    clearInterval(this.terminalTimer);
+    this.terminalTimer = null;
+    if (!this.view?.visible && !this.prompts?.view?.visible) return;
     const tick = () => {
-      if (this.terminalList) this.terminalList.readPanes(() => this.pushTerminals());
-      this.pushTerminals();
+      this.terminalList?.readPanes(() => {
+        if (this.view?.visible) this.pushTerminals();
+        this.prompts?.refresh();
+      });
+      if (this.view?.visible) this.pushTerminals();
     };
-    const visibility = () => {
-      clearInterval(this.terminalTimer);
-      this.terminalTimer = null;
-      if (!view.visible) return;
-      tick();
-      this.terminalTimer = setInterval(tick, TERMINAL_NAMES_MS);
-    };
-    if (view.onDidChangeVisibility) view.onDidChangeVisibility(visibility);
-    visibility();
+    tick();
+    this.terminalTimer = setInterval(tick, TERMINAL_NAMES_MS);
   }
 
   resolveWebviewView(view) {
@@ -3819,7 +4073,7 @@ const PANES_FRESH_MS = 2 * TERMINAL_NAMES_MS;
 // The time in which VS Code reports the terminal that a cycling key showed.
 const SWITCH_REPORT_MS = 1000;
 // The fields of a tmux pane that a label shows; the title comes last, as it may hold tabs.
-const TMUX_PANE_FORMAT = '#{session_name}\t#{pane_id}\t#{window_active}#{pane_active}\t#{pane_current_path}\t#{pane_title}';
+const TMUX_PANE_FORMAT = '#{session_name}\t#{pane_id}\t#{window_active}#{pane_active}:#{pane_pid}\t#{pane_current_path}\t#{pane_title}';
 
 // The tmux pane that a tmux client attaches, from its command line: the socket
 // arguments before the command and the target, or null for another process.
@@ -3979,9 +4233,10 @@ class TerminalList {
     for (const [key, socket] of sockets) {
       cp.execFile(tmux, [...socket, 'list-panes', '-a', '-F', TMUX_PANE_FORMAT], { env: process.env, timeout: 3000 }, (err, stdout) => {
         for (const line of err ? [] : stdout.split('\n')) {
-          const [session, id, active, cwd, ...title] = line.split('\t');
+          const [session, id, state, cwd, ...title] = line.split('\t');
           if (!id) continue;
-          const pane = { title: title.join('\t'), cwd };
+          const [active, pid] = state.split(':');
+          const pane = { title: title.join('\t'), cwd, pid: Number(pid) };
           panes.set(key + '\n' + id, pane);
           if (active === '11') panes.set(key + '\n' + session, pane).set(key + '\n=' + session, pane);
         }
@@ -4038,10 +4293,13 @@ function activate(context) {
   const provider = new StatsViewProvider();
   provider.terminalList = terminalList;
   provider.store = context.globalState;
+  const prompts = provider.prompts = new CodexPrompts(provider);
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider(PROMPTS_VIEW, prompts));
+  prompts.select(vscode.window.activeTerminal);
   context.subscriptions.push(...terminalList.commands(),
     vscode.window.onDidOpenTerminal(() => provider.pushTerminals()),
     vscode.window.onDidCloseTerminal((t) => { deploymentWaits.delete(t.creationOptions?.env?.MINION_HQ_CODEX); terminalList.closed(t); provider.pushTerminals(); }),
-    vscode.window.onDidChangeActiveTerminal((t) => { terminalList.activeChanged(t); provider.pushTerminals(); }),
+    vscode.window.onDidChangeActiveTerminal((t) => { terminalList.activeChanged(t); prompts.select(t); provider.pushTerminals(); }),
     { dispose: () => clearInterval(provider.terminalTimer) });
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('scmDiffStats', provider));
   vscode.commands.executeCommand('setContext', 'scmDiffStats.loading', provider.loading);
@@ -4221,11 +4479,15 @@ function activate(context) {
     }
   };
 
-  provider.refreshQueue(agentProcesses());
+  const initial = agentProcesses();
+  provider.refreshQueue(initial);
+  prompts.loaded(initial, codexLogs(initial));
   const agentPoll = setInterval(() => {
     const procs = agentProcesses();
     provider.refreshQueue(procs);
-    const a = scanAgents(provider.repos, procs);
+    const logs = codexLogs(procs);
+    prompts.loaded(procs, logs);
+    const a = scanAgents(provider.repos, procs, logs);
     if (JSON.stringify(a) !== JSON.stringify(provider.agents)) {
       provider.agents = a;
       provider.push();

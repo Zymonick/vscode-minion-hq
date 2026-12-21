@@ -9,16 +9,19 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 // The extension host with a stand-in for its global state, the webview, the
-// window's terminals and a HOME that holds the record of Claude sessions.
-function host() {
+// window's terminals, a HOME that holds the record of Claude sessions, and a
+// tmux that lists the Codex sessions of tmux.out.
+function host(stored = {}) {
   const infos = [], sent = [];
-  const stored = {};
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-hq-pins-'));
+  const bin = path.join(home, 'bin'), tmuxOut = path.join(home, 'tmux.out');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'tmux'), `#!/bin/sh\n[ -f '${tmuxOut}' ] || exit 1\nexec /bin/cat '${tmuxOut}'\n`, { mode: 0o755 });
   const vscode = { window: { terminals: [], createOutputChannel: () => ({ appendLine() {} }), showInformationMessage: (m) => infos.push(m) } };
   const { StatsViewProvider, terminalSessions, writeRestoreRecord } = vm.runInNewContext(
     source + '\n({ StatsViewProvider, terminalSessions, writeRestoreRecord });', {
       module: { exports: {} }, Buffer, setTimeout, clearTimeout,
-      process: Object.assign(Object.create(process), { env: { ...process.env, HOME: home } }),
+      process: Object.assign(Object.create(process), { env: { ...process.env, HOME: home, PATH: bin } }),
       require: (name) => (name === 'vscode' ? vscode : require(name)),
     });
   const provider = new StatsViewProvider();
@@ -39,7 +42,8 @@ function host() {
     return terminal;
   };
   const record = (ids) => writeRestoreRecord(ids.map((id) => ({ id, cwd: home })));
-  return { provider, stored, infos, session, record, vscode, sent, pins: () => plain(sent.at(-1).pins) };
+  const codexSessions = (names) => fs.writeFileSync(tmuxOut, names.map((n) => `S\t${n}\t1\t1\t1\n`).join(''));
+  return { provider, stored, infos, session, record, codexSessions, vscode, sent, pins: () => plain(sent.at(-1).pins) };
 }
 
 test('a click pins or unpins a PR row; any number of rows can be pinned', async () => {
@@ -262,6 +266,30 @@ test('a terminal without a PR row postpones and resumes; a Claude session stays 
   assert.deepEqual(h.stored['minionHq.postponedTerminals'], ['session:s2']);
   await h.provider.onMessage({ type: 'postpone', key: '3', on: false });
   assert.deepEqual(h.stored['minionHq.postponedTerminals'], []);
+});
+
+test('a Codex terminal without a PR row stays postponed in the global state while its tmux session runs, also across a window restart', async () => {
+  const stored = {};
+  const h = host(stored);
+  const list = { track: (t) => t.key, look: (t) => ({ label: t.label }) };
+  h.provider.terminalList = list;
+  h.codexSessions(['new-a1', 'new-b2']);
+  const codex = (key, name) => ({ key, label: '◇ Codex', creationOptions: { env: { MINION_HQ_CODEX: name } } });
+  h.vscode.window.terminals.push(codex('1', 'new-a1'), codex('2', 'new-b2'));
+  await h.provider.onMessage({ type: 'postpone', key: '1', on: true });
+  assert.deepEqual(stored['minionHq.postponedTerminals'], ['codex:new-a1']);
+  // The restarted window attaches the same tmux session in a new terminal.
+  const after = host(stored);
+  after.provider.terminalList = list;
+  after.codexSessions(['new-a1', 'new-b2']);
+  after.vscode.window.terminals.push(codex('7', 'new-a1'), codex('8', 'new-b2'));
+  after.provider.pushTerminals();
+  assert.deepEqual(plain(after.sent.at(-1).terminals).map((t) => [t.key, !!t.postponed]), [['7', true], ['8', false]]);
+  after.codexSessions(['new-b2']); // the tmux session new-a1 ended
+  await after.provider.onMessage({ type: 'postpone', key: '8', on: true });
+  assert.deepEqual(stored['minionHq.postponedTerminals'], ['codex:new-b2']);
+  await after.provider.onMessage({ type: 'postpone', key: '8', on: false });
+  assert.deepEqual(stored['minionHq.postponedTerminals'], []);
 });
 
 test('a terminal row drags to the postponed rows and back, and the rows wait for the end of the drag', () => {

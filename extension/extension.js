@@ -4072,7 +4072,8 @@ function compareRepoPaths(a, b) {
 const PINS_KEY = 'minionHq.pins';
 const BY_PR_KEY = 'minionHq.byPr'; // the rows follow their PR number in place of their group
 const SESSION_PIN = 'session:'; // a Claude session's pin key, before its id
-const POSTPONED_TERMINALS_KEY = 'minionHq.postponedTerminals'; // the pin keys of the postponed Claude sessions without a PR row
+const CODEX_HOLD = 'codex:'; // a Codex terminal's postpone key, before its tmux session name
+const POSTPONED_TERMINALS_KEY = 'minionHq.postponedTerminals'; // the keys of the postponed Claude sessions and Codex terminals without a PR row
 const pinnedSession = (key) => key.startsWith(SESSION_PIN) && key.slice(SESSION_PIN.length);
 
 class StatsViewProvider {
@@ -4316,20 +4317,23 @@ class StatsViewProvider {
 
   // A drop on the postponed rows postpones a terminal without a PR row, and a
   // drop on another row resumes it. A Claude session stays postponed while the
-  // record holds it, also across a window restart, and loses its pin; a plain
-  // shell stays postponed while it is open.
+  // record holds it, and a Codex terminal while its tmux session runs, also
+  // across a window restart; a postponed session loses its pin. A plain shell
+  // stays postponed while it is open.
   async postponeTerminal(key, on) {
-    const t = this.terminals().find((o) => o.key === key);
-    if (!t || !this.store) return;
-    if (!t.pin) {
+    if (!this.terminalList || !this.store) return;
+    const t = userTerminals().map(this.terminalLookup()).find((o) => o.key === key);
+    if (!t) return;
+    if (!t.hold) {
       if (on) this.postponedShells.add(key);
       else this.postponedShells.delete(key);
     } else {
-      const recorded = new Set((readRestoreRecord() || []).map((s) => SESSION_PIN + s.id));
-      const kept = (this.store.get(POSTPONED_TERMINALS_KEY) || []).filter((k) => k !== t.pin && recorded.has(k));
-      await this.store.update(POSTPONED_TERMINALS_KEY, on ? [...kept, t.pin] : kept);
+      const live = new Set([...(readRestoreRecord() || []).map((s) => SESSION_PIN + s.id),
+        ...(await readTmuxState(CODEX_SOCKET)).sessions.map((s) => CODEX_HOLD + s.name)]);
+      const kept = (this.store.get(POSTPONED_TERMINALS_KEY) || []).filter((k) => k !== t.hold && live.has(k));
+      await this.store.update(POSTPONED_TERMINALS_KEY, on ? [...kept, t.hold] : kept);
       const pins = { ...(this.store.get(PINS_KEY) || {}) };
-      if (on && delete pins[t.pin]) await this.store.update(PINS_KEY, pins);
+      if (on && t.pin && delete pins[t.pin]) await this.store.update(PINS_KEY, pins);
     }
     this.push();
   }
@@ -4414,8 +4418,10 @@ class StatsViewProvider {
     return (t) => {
       const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
       const pin = session ? SESSION_PIN + session.id : null;
+      const codex = t.creationOptions?.env?.MINION_HQ_CODEX;
+      const hold = pin || (codex ? CODEX_HOLD + codex : null); // keeps the postpone across a window restart
       const match = terminalMatch(t, look, prs);
-      return { key, look, pin, match, postponed: match.row ? match.row.postponed : postponed.has(pin || key) };
+      return { key, look, pin, hold, match, postponed: match.row ? match.row.postponed : postponed.has(hold || key) };
     };
   }
 

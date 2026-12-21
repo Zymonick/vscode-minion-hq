@@ -49,8 +49,9 @@ and without a `postponed` header an empty one shows in its place as the drop
 target. A postponed terminal row follows the postponed PRs under that header,
 in opening order, without a pin control; a pinned session loses its pin. A
 Claude session stays postponed while the host's record of Claude sessions
-holds it, also across a window restart, in the extension's global state on
-this machine; a plain shell stays postponed while it is open.
+holds it, and a Codex terminal while its tmux session runs, also across a
+window restart, in the extension's global state on this machine; a plain shell
+stays postponed while it is open.
 A PR whose squash commit is on `master` leaves its group and follows last,
 after `postponed`, under one open `landed` header with its row count.
 A click on a header collapses or opens its rows. Collapse All and Expand All

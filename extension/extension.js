@@ -2223,7 +2223,7 @@ function agentProcesses(waits, startup) {
       }
       continue;
     }
-    if (startup && kind === 'claude' && cmd[1] === 'attach' && cmd[2]) startup.jobs.push({ ppid, job: cmd[2] });
+    if (startup && kind === 'claude' && cmd[1] === 'attach' && cmd[2]) startup.jobs.push({ pid: +pid, ppid, job: cmd[2] });
     candidates.push({ pid: +pid, ppid, kind, cwd, start, server: cmd.includes('app-server') });
   }
   return candidates;
@@ -3499,7 +3499,7 @@ function serverLeft(logs) {
 function recoveryTargets(startup, current) {
   const disconnected = new Set();
   for (const [pid, cmd] of startup.hosts) if (disconnectedServer(cmd, current)) disconnected.add(pid);
-  const jobs = new Set(startup.jobs.map(c => c.job));
+  const jobs = Map.groupBy(startup.jobs, c => c.job);
   for (const c of startup.jobs) if (!disconnected.has(c.ppid)) jobs.delete(c.job);
   for (const t of attachTerminals) jobs.delete(t.creationOptions.shellArgs[1]);
   return { disconnected, jobs };
@@ -3905,7 +3905,7 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set(), disconnected)
 // terminal stays in the background: a fork can start while Simon reads or types
 // in another terminal, so neither the focus nor the visible terminal changes.
 // Except for an existing attach on a disconnected build, only a /fork-pr
-// session opens. Kylie's scripts/fork-session names it with
+// session opens. Such an old attach ends first. Kylie's scripts/fork-session names it with
 // FORK_NAME_SUFFIX until it creates its PR. A session that Simon moved to the
 // background or started in `claude agents` already has his attention there.
 const FORK_NAME_SUFFIX = ' (Branch)';
@@ -3940,6 +3940,9 @@ function attachBackgroundSessions(attached, since, recover) {
     const claude = agentExecutable('claude');
     if (!claude) return log('claude attach: the claude CLI is not on PATH or in ~/.local/bin');
     attached.add(meta.sessionId);
+    for (const { pid } of recover?.get(attachJob(meta)) || []) {
+      try { process.kill(pid, 'SIGHUP'); } catch { /* already ended */ }
+    }
     attachTerminal(meta, claude);
     log(`claude attach: opened ${attachJob(meta)} in ${meta.cwd}`);
   }

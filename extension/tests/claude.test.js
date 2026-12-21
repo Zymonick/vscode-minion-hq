@@ -622,10 +622,11 @@ test('only a different VS Code build with no connected window can release its te
   record('The client has disconnected gracefully, so the connection will be disposed.', 'abc45678');
   assert.equal(check(), true);
   const startup = { hosts: new Map([[10, cmd]]), jobs: [
-    { ppid: 10, job: 'old' }, { ppid: 10, job: 'both' }, { ppid: 11, job: 'both' }, { ppid: 11, job: 'current' },
+    { pid: 20, ppid: 10, job: 'old' }, { pid: 21, ppid: 10, job: 'both' },
+    { pid: 22, ppid: 11, job: 'both' }, { pid: 23, ppid: 11, job: 'current' },
   ] };
   const { jobs, disconnected } = f.recoveryTargets(startup, node('b'));
-  assert.deepEqual([...jobs], ['old']);
+  assert.deepEqual(JSON.parse(JSON.stringify([...jobs])), [['old', [{ pid: 20, ppid: 10, job: 'old' }]]]);
   assert.deepEqual([...disconnected], [10]);
   record('unknown record');
   assert.equal(check(), false);
@@ -857,20 +858,24 @@ test('a new /fork-pr background session of the workspace opens once in a backgro
   assert.deepEqual(f.logged, [`claude attach: opened 3fc61690 in ${f.workspace}`]);
 });
 
-test('only the old background job with a lost attach terminal opens again, once', t => {
+test('only the old background job with a lost attach terminal opens again, once, after its old attach ends', async t => {
   const f = fixture(t);
+  const old = spawnChild(t, 'attach');
+  await new Promise((resolve) => old.once('spawn', resolve));
+  const ended = new Promise((resolve) => old.once('exit', (code, signal) => resolve(signal)));
   fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({
     pid: process.pid, procStart: procStart(process.pid), cwd: f.workspace, kind: 'bg', startedAt: 2000,
     sessionId: '3fc61690-94a5-4734-aecc-85db7e5b042d', jobId: '3fc61690', name: 'pr-7',
   }));
   const attached = new Set();
-  f.attachBackgroundSessions(attached, 3000, new Set(['abcd1234']));
+  f.attachBackgroundSessions(attached, 3000, new Map([['abcd1234', [{ pid: old.pid }]]]));
   assert.deepEqual(f.created, []);
-  for (let i = 0; i < 2; i++) f.attachBackgroundSessions(attached, 3000, new Set(['3fc61690']));
+  for (let i = 0; i < 2; i++) f.attachBackgroundSessions(attached, 3000, new Map([['3fc61690', [{ pid: old.pid }]]]));
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [
     { cwd: f.workspace, shellPath: f.claude, shellArgs: ['attach', '3fc61690'] },
   ]);
   assert.deepEqual(f.shown, []);
+  assert.equal(await ended, 'SIGHUP');
 });
 
 // A process whose command line is `<node> <word>`, as `claude attach <id>` turns

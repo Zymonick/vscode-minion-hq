@@ -491,7 +491,8 @@ Claude sessions at their tab places:
   of each such server once. It must show a client that waits for a
   reconnect and no connected window. If all clients of a Claude or Codex
   session belong to such hosts, attach it as a detached session. Leave the
-  old clients alone. A client of unknown origin prevents this action.
+  old tmux clients alone: tmux draws each client at its own size. A client
+  of unknown origin prevents this action.
 - The Claude control of a PR row focuses the terminal of a tmux client that
   shows the PR's session, or attaches the session when no client shows it.
 - Closing a terminal yourself ends the tmux session that it shows. A terminal
@@ -690,7 +691,11 @@ background, as with «Move to background and exit» of `/exit`, or started in
 `claude agents`, stays detached. Each session opens once per
 window. A session that started earlier stays detached unless only a
 [disconnected VS Code server](#claude-session-restore) still has its
-`claude attach` terminal. A session whose process start time does not
+`claude attach` terminal. Then Minion HQ ends that old `claude attach` with
+SIGHUP before it opens the new one. A background session has one screen size
+for all its clients, so a second client of another width breaks its lines.
+The old client also makes each reload open the session again, even after
+`/exit`. A session whose process start time does not
 match its record always stays detached. `/exit` or ← in `claude attach` keeps the
 session running and turns the process into `claude agents`, whose prompt
 starts a new session. Within one second, Minion HQ then closes that attach

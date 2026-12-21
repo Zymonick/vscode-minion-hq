@@ -1394,7 +1394,7 @@ function getHtml(nonce) {
   .prst-agent-documentation-incomplete, .prst-status-unavailable { color: var(--vscode-charts-yellow, #d7ba7d); }
   .prst-checks-failed { color: var(--vscode-gitDecoration-deletedResourceForeground); }
   .prst-ready, .prst-ready-to-land { color: var(--vscode-charts-green, #89d185); }
-  .prst-open { color: var(--vscode-descriptionForeground); }
+  .prst-open, .prst-queue { color: var(--vscode-descriptionForeground); }
   .prst-gone { color: var(--vscode-gitDecoration-deletedResourceForeground); }
   @media (max-width: 560px) {
     .row { padding-left: calc(4px + var(--depth) * 1ch); }
@@ -1475,8 +1475,12 @@ const PR_PREFIX = '<span class="pfx">pr-</span>';
 // Task state accompanies its existing case number and summary.
 // The status sits outside the dimmed label so its colour reads at full strength.
 // CI's schema blocker opens the model changes that makemigrations reads.
-function prTag(pr, ci, repoPath) {
+function prTag(pr, ci, repoPath, waiting) {
   if (!pr || !pr.status) return '';
+  if (pr.status === 'wip' && waiting.has(pr.serial)) {
+    pr = { ...pr, status: 'queue', statusLabel: 'queue',
+      reason: 'Waiting for an agent in the automatic finish queue.\\n' + (pr.reason || PR_STATUS_TIP.wip) };
+  }
   const schema = pr.statusLabel === 'blocked: awaiting schema' && repoPath;
   const reason = isLandedStatus(pr.status) || pr.status === 'testing'
     ? PR_STATUS_TIP[pr.status]
@@ -1717,10 +1721,25 @@ function openActiveRow() {
   vscode.setState(state);
 }
 
+// An agent can take a PR between two CI runs. Use the same list for the
+// status markers and the Finish count, also while a group is collapsed.
+function waitingToFinish() {
+  const waiting = new Set(queue?.items.find((item) => item.finish)?.finish);
+  if (!waiting.size) return waiting;
+  const busy = new Set(terminals.filter(t => (t.claude || t.codex) && ${BUSY_TITLE}.test(t.name)).map(t => t.repoPath));
+  for (const r of repos) {
+    if (!waiting.has(r.pr?.serial)) continue;
+    if (isLanded(r) || r.pr.status === 'testing' || r.pr.status === 'ready-to-land'
+        || busy.has(r.repoPath) || agents[r.repoPath]?.some(a => !a.waiting)) waiting.delete(r.pr.serial);
+  }
+  return waiting;
+}
+
 function render() {
   const root = document.getElementById('root');
+  const waiting = waitingToFinish();
   if (!repos.length) {
-    show(root, '<div class="empty">' + (loading ? 'Loading repositories…' : 'No git repositories found.') + '</div>' + queueHtml());
+    show(root, '<div class="empty">' + (loading ? 'Loading repositories…' : 'No git repositories found.') + '</div>' + queueHtml(waiting));
     return;
   }
   // A landed PR without a worktree stays only while a terminal belongs to it.
@@ -1843,7 +1862,7 @@ function render() {
         + (v.behind === 1 ? ' commit' : ' commits') + ' behind master">↓' + v.behind + '</span>';
     }
     const prName = r.pr && /^pr-\\d+$/.test(r.name) ? PR_PREFIX + esc(r.name.slice(3)) : esc(r.name);
-    h += row(d, { hdr: true, twist: rc, name: prName, tag: behindHtml + prTag(r.pr, r.ci, r.repoPath), dim: repoDim,
+    h += row(d, { hdr: true, twist: rc, name: prName, tag: behindHtml + prTag(r.pr, r.ci, r.repoPath, waiting), dim: repoDim,
       btns: termHtml + claudeHtml + codexHtml + caseHtml + agentHtml + pinHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
       cls: own.some((t) => t.active) ? 'term-on' : '' });
     if (rc) continue;
@@ -1916,18 +1935,24 @@ function render() {
   if (header === POSTPONED) h += '</div>';
   h += looseHtml; // every row is pinned
   if (!zone) h += dropZone();
-  show(root, h + queueHtml());
+  show(root, h + queueHtml(waiting));
 }
 
 // The Queue section: its header carries the short summary while it is collapsed.
-function queueHtml() {
+function queueHtml(waiting) {
   if (!queue) return '';
   const c = isCollapsed('q|queue', false);
   let h = '<div class="queue">' + row(0, { grp: true, twist: c, name: 'queue', dim: c ? esc(queue.head) : '', act: 't|q|queue|0' });
   if (!c) {
     for (const item of queue.items) {
+      let lines = item.lines;
+      if (item.finish) {
+        const count = waiting.size === 1 ? '1 PR' : waiting.size + ' PRs';
+        const list = waiting.size ? ': ' + [...waiting].map(n => 'pr-' + n).join(', ') : '';
+        lines = [[count + ' queued' + list, ...lines].join(' · ')];
+      }
       h += '<div class="ql' + (item.busy ? ' ql-busy' : '') + '"><b>' + esc(item.label) + '</b><div>'
-        + item.lines.map(esc).join('<br>') + '</div></div>';
+        + lines.map(esc).join('<br>') + '</div></div>';
     }
   }
   return h + '</div>';
@@ -2542,11 +2567,18 @@ function queueSummary(q, now) {
     const sweeps = jobs.length - fixes.length;
     if (sweeps) items.push({ label: 'Sweep', lines: [sweeps + ' queued'] });
     const finish = s.finish;
-    if (finish) {
+    if (Array.isArray(finish?.queue)) {
+      // CI records candidates before it picks one. The list lasts until
+      // the next run, even after the chosen job has finished.
+      const current = Number(/^finish job: pr-(\d+)\b/.exec(run?.step)?.[1]);
+      const pending = finish.queue.filter(n => {
+        const job = s.finished?.[n];
+        const taken = job && (q.service?.start ? job.at >= q.service.start : !job.snapshot);
+        return Number.isSafeInteger(n) && n > 0 && n !== current && !taken;
+      });
       const skipped = Object.entries(finish.skipped || {}).filter(([, n]) => n).map(([why, n]) => n + ' ' + why);
-      items.push({ label: 'Finish', lines: [[
-        plural(finish.queue.length, 'PR') + ' queued' + (finish.queue.length ? ': ' + finish.queue.map((n) => 'pr-' + n).join(', ') : ''),
-        ...skipped, s.finish_wake_at > now && 'next ' + at(s.finish_wake_at)].filter(Boolean).join(' · ')] });
+      if (s.finish_wake_at > now) skipped.push('next ' + at(s.finish_wake_at));
+      items.push({ label: 'Finish', finish: pending, lines: skipped });
     }
   }
   const todos = q.run && Object.entries(q.run.todos);

@@ -255,6 +255,10 @@ PR work. Do not render a second check-result indicator. Landed and running CI
 states take precedence and use their own tooltip, without superseded readiness
 or check details. A stored green test file alone never means ready.
 
+Show `[queue]` in place of `[wip]` while the PR waits in the automatic
+finish queue. Keep the CI details in its tooltip. This changes only the
+display. A PR without a session needs a queue entry to show `[queue]`.
+
 An optional `display_label` from CI appears as a separate neutral label before
 the task status marker. Render custom text as escaped plain text, with its own
 tooltip. The task marker retains its calculated text, colour, checks, review
@@ -758,6 +762,12 @@ Lines with work in progress show their first line in yellow. The agent scan
 reads the section every 7 s: one `systemctl --user show` call, the state files
 only when their modification time changes, and the service's journal only
 during a run or after a new run. It starts nothing.
+
+The Finish count, its list and the PR markers use the same queue. CI saves
+the candidates before it selects a job. Omit the job that the latest run
+took, also after it ends. A later run can queue it again. Omit PRs with a
+busy agent or agent terminal and PRs under test, ready to land or landed.
+An idle Codex thread alone does not remove a PR from the queue.
 
 ## User-run CI requests
 

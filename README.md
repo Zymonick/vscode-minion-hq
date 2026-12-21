@@ -37,9 +37,12 @@ Press Ctrl+Shift+C (Cmd+Shift+C on a Mac) to run `Minion HQ: New Codex Session`.
 It focuses a new terminal in Kylie. With text selected in a terminal, the keys still copy.
 Each Codex row shows its live title with a spinner while Codex works and `◆` when idle.
 The same marks appear on PR rows. Idle Claude sessions keep `✳`.
-In Kylie, type `$wait 1752` to wait for PR 1752. Minion HQ shows `⏰` until
+In Kylie, type `$wait 1752` to wait for PR 1752. Minion HQ shows `⏰ PR 1752` until
 the PR is ready to land, then `◆` so you can reach the terminal with the
 idle terminal keys. Keep Codex open. The task resumes after the land.
+Claude's `/wait 1752` shows the same target. For `/wait 10m` or `/wait 14:30`,
+the clock shows the minutes left, rounded up. Hover over a compact mark on a
+PR row for the full wait and terminal title.
 
 The **Prompts** view in the secondary side bar follows the active Minion HQ
 Codex terminal or Claude terminal. Click a long prompt to expand or collapse it.

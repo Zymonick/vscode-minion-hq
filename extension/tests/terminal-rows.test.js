@@ -151,6 +151,17 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
   assert.match(root.innerHTML, /title="✳ pr-7 review">✳<\/span>/);
   assert.match(root.innerHTML, /title="◆ pr-7 fix">◆<\/span>/);
   assert.match(root.innerHTML, /class="agent" [^>]*>◆ codex<\/span>/);
+
+  receive({ data: { type: 'terminals', terminals: [
+    { key: '1', name: '⏰ check <orders>', wait: '7 min', repoPath: null },
+    { key: '2', name: '⏰ pr-7 review', wait: 'PR 1801', repoPath: '/w/pr-7', codex: true },
+    { key: '3', name: '⏰ pr-7 other', repoPath: '/w/pr-7', claude: true },
+    { key: '4', name: '⏰ pr-7 timed', wait: '3 min', repoPath: '/w/pr-7', claude: true },
+  ] } });
+  assert.match(root.innerHTML, /class="name">⏰ 7 min · check &lt;orders&gt;<\/span>/);
+  assert.match(root.innerHTML, /data-term="2" title="⏰ PR 1801 · pr-7 review">⏰<span class="wait"><span class="long">PR 1801<\/span><span class="short">1801<\/span>/);
+  assert.match(root.innerHTML, /data-term="3" title="⏰ pr-7 other">⏰<\/span>/);
+  assert.match(root.innerHTML, /data-term="4" title="⏰ 3 min · pr-7 timed">⏰<span class="wait"><span class="long">3 min<\/span><span class="short">3m<\/span>/);
 });
 
 test('a terminal whose Claude session runs on Fable carries the Fable mark in its PR row and in its terminal row', () => {

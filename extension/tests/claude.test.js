@@ -14,7 +14,7 @@ function procStart(pid) {
 
 // A Kylie layout: worktrees beside their .ci state, a Claude home whose project
 // directories hold session transcripts, and a claude executable on PATH.
-function fixture(t) {
+function fixture(t, clock = Date) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-claude-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const workspace = path.join(root, 'kylie');
@@ -74,7 +74,7 @@ function fixture(t) {
   };
   const env = { ...process.env, HOME: home, PATH: bin };
   const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, readTmuxState, disconnectedServer, recoveryTargets, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
-    module: { exports: {} }, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
+    module: { exports: {} }, Buffer, Date: clock, setTimeout, clearTimeout, setInterval, clearInterval,
     process: Object.assign(Object.create(process), { env }),
     require: (name) => name === 'vscode' ? vscode : require(name),
   });
@@ -364,9 +364,10 @@ test("the Claude sessions of this window's terminals are found below the termina
   f.live(id, process.pid);
   // This test process stands in for claude: first as the terminal's process, then below the terminal's shell.
   f.terminals.push(f.terminal('starting', 0), f.terminal('claude', process.pid), f.terminal('exited', process.pid, { code: 0 }));
-  assert.deepEqual(JSON.parse(JSON.stringify(await f.claudeTerminalSessions())), [{ id, cwd: f.workspace }]);
+  const expected = [{ id, cwd: f.workspace, pid: process.pid }];
+  assert.deepEqual(JSON.parse(JSON.stringify(await f.claudeTerminalSessions())), expected);
   f.terminals.splice(1, 2, f.terminal('bash', process.ppid));
-  assert.deepEqual(JSON.parse(JSON.stringify(await f.claudeTerminalSessions())), [{ id, cwd: f.workspace }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(await f.claudeTerminalSessions())), expected);
 
   // A record whose pid now belongs to another process, or of a non-interactive run, is no session.
   f.live(id, process.pid, '1');
@@ -375,6 +376,75 @@ test("the Claude sessions of this window's terminals are found below the termina
   fs.writeFileSync(sessions, JSON.stringify({ pid: process.pid, sessionId: id, cwd: f.workspace,
     procStart: procStart(process.pid), entrypoint: 'sdk-cli' }));
   assert.deepEqual(Array.from(await f.claudeTerminalSessions()), []);
+});
+
+test('a Claude clock shows its own wait target and counts down without a new scan', async (t) => {
+  let now = Date.now();
+  const f = fixture(t, class extends Date { static now() { return now; } });
+  f.provider.terminalList = new f.TerminalList();
+  const id = '11111111-1111-4111-8111-111111111111';
+  f.live(id, process.pid);
+  const term = f.terminal('⏰ pr-7 (->pr-12)', process.ppid);
+  f.terminals.push(term);
+  await f.claudeTerminalSessions();
+  const dir = path.join(f.env.HOME, '.claude', 'kylie-waits');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, process.pid + '.json');
+  let stamp = 100;
+  const write = (fields) => {
+    fs.writeFileSync(file, JSON.stringify({ waiter: id, ...fields }));
+    fs.utimesSync(file, ++stamp, stamp);
+  };
+  const row = () => f.provider.terminals()[0];
+  assert.equal(row().wait, undefined, 'neither the owner nor the origin is the wait target');
+  write({ kind: 'pr', serial: '1801', waiter: 'earlier' });
+  assert.equal(row().wait, undefined);
+  write({ kind: 'pr', serial: '1801' });
+  assert.equal(row().wait, 'PR 1801');
+  assert.equal(row().repoPath, f.repo);
+  term.name = '⏰ planning';
+  assert.equal(row().repoPath, null);
+  assert.equal(row().wait, 'PR 1801');
+  write({ kind: 'time', until: now / 1000 + 61 });
+  assert.equal(row().wait, '2 min');
+  now += 1000;
+  assert.equal(row().wait, '1 min');
+  term.name = '✳ planning';
+  assert.equal(row().wait, undefined, 'a retained file cannot turn an idle terminal into a wait');
+  term.name = '⏰ planning';
+  now += 60000;
+  assert.equal(row().wait, undefined);
+  write({ kind: 'pr', serial: '7<script>' });
+  assert.equal(row().wait, undefined);
+  fs.unlinkSync(file);
+  term.name = '⏰ pr-7 [blocked: awaiting pr 1801]';
+  assert.equal(row().wait, 'PR 1801');
+});
+
+test('a scheduled Claude clock shows the next fixed wakeup across New Year and drops expired dates', async (t) => {
+  let now = new Date(2026, 11, 31, 23, 58).getTime();
+  const f = fixture(t, class extends Date { static now() { return now; } });
+  f.provider.terminalList = new f.TerminalList();
+  const id = '11111111-1111-4111-8111-111111111111';
+  f.live(id, process.pid);
+  f.terminals.push(f.terminal('⏰ scheduled', process.pid));
+  await f.claudeTerminalSessions();
+  const dir = path.join(f.env.HOME, '.claude', 'kylie-waits');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, id + '.wakeups.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { schedule: '*/5 * * * *', recurring: true },
+    { schedule: '0 0 31 2 *', recurring: false },
+    { schedule: '1 0 1 1 *', recurring: false },
+    { schedule: '59 23 31 12 *', recurring: false },
+  ]));
+  fs.utimesSync(file, now / 1000, now / 1000);
+  const wait = () => f.provider.terminals()[0].wait;
+  assert.equal(wait(), '1 min');
+  now += 60000;
+  assert.equal(wait(), '2 min');
+  now += 120000;
+  assert.equal(wait(), undefined);
 });
 
 test("a terminal's Claude session has the model of its last reply, read again when the transcript grows", async (t) => {

@@ -1374,6 +1374,10 @@ function getHtml(nonce) {
   .pin { color: var(--vscode-icon-foreground); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .35; }
   .pin.pin-on { opacity: .9; }
   .term { margin-left: 8px; flex: none; padding: 0 3px; border-radius: 3px; opacity: .8; }
+  /* Keep the clock and the number columns. The wait text gives way last. */
+  .hdr:has(.wait) .dim { flex-shrink: 1e4; }
+  .term:has(.wait) { display: inline-flex; align-items: center; flex-shrink: 1; min-width: 1.4em; }
+  .wait { margin-left: 3px; font-size: .9em; overflow: hidden; text-overflow: ellipsis; }
   .fable { color: var(--vscode-charts-purple, #b180d7); flex: none; margin-left: 4px; vertical-align: -1px; }
   .term .fable { margin-left: 1px; }
   .term:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
@@ -1406,6 +1410,10 @@ function getHtml(nonce) {
     .pr-conflicts { flex-shrink: 1e3; }
     .dim, .prst, .pr-origin, .pr-custom-label, .pr-conflicts, .behind-n { margin-left: 3px; }
     .claude, .agent { margin-left: 4px; }
+    .hdr:has(.wait) .pr-conflicts { flex-shrink: 1e5; }
+    .term:has(.wait), .term:has(.wait) ~ .case, .term:has(.wait) ~ .pin { margin-left: 2px; }
+    .term:has(.wait) { padding: 0; font-size: .85em; }
+    .wait { margin-left: 1px; }
     .spacer { min-width: 4px; }
   }
   .prst-schema { cursor: pointer; }
@@ -1730,7 +1738,7 @@ function render() {
   const shown = grouped ? [...all].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : all;
   const pinned = shown.filter((r) => pinTime(r));
   let h = '';
-  const termRow = (t) => row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '', drag: t.key,
+  const termRow = (t) => row(1, { name: esc(terminalName(t)), tag: t.fable ? FABLE_MARK : '', drag: t.key,
     btns: t.pin && !t.postponed ? pinControl(t.pin, !!pins[t.pin]) : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
   // A drop in the postponed rows postpones a terminal row. Without them, a drag
   // shows an empty postponed header in their place.
@@ -1799,7 +1807,7 @@ function render() {
     // A PR's terminals show their live mark; a click shows the terminal.
     const own = terminals.filter((t) => t.repoPath === r.repoPath);
     const termHtml = own.map((t) => '<span class="term' + (t.active ? ' term-on' : '') + '" data-term="' + esc(t.key)
-      + '" title="' + esc(t.name + (t.fable ? ' · Fable' : '')) + '">' + esc(terminalMark(t.name)) + (t.fable ? FABLE_MARK : '') + '</span>').join('');
+      + '" title="' + esc(terminalName(t) + (t.fable ? ' · Fable' : '')) + '">' + terminalMark(t) + (t.fable ? FABLE_MARK : '') + '</span>').join('');
     // Each PR opens its Claude session in a VS Code terminal; while a Claude
     // terminal of the PR is open, its mark replaces the Claude control.
     // The control of the agent that did not work last on the PR is grey (Simon, 2026-12-14).
@@ -1948,9 +1956,19 @@ function openSession(repoPath) {
 const FABLE_MARK = '<svg class="fable" width="10" height="10" viewBox="0 0 16 16" role="img" aria-label="Fable"><title>Fable</title>'
   + '<path d="M8 3.5C6.4 2.3 4 2 1.5 2.5v10C4 12 6.4 12.3 8 13.5c1.6-1.2 4-1.5 6.5-1v-10C12 2 9.6 2.3 8 3.5zM8 3.5v10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 
-function terminalMark(name) {
+function terminalName(t) {
+  if (!t.wait) return t.name;
+  const title = t.name.replace(/^\\s*⏰\\ufe0f?\\s*/u, '');
+  return '⏰ ' + t.wait + (title ? ' · ' + title : '');
+}
+
+function terminalMark({ name, wait }) {
+  if (wait) {
+    const short = wait.replace(/^PR /, '').replace(/ min$/, 'm');
+    return '⏰<span class="wait"><span class="long">' + esc(wait) + '</span><span class="short">' + esc(short) + '</span></span>';
+  }
   const m = /^\\s*([^\\p{L}\\p{N}\\s])/u.exec(name || '');
-  return m ? m[1] : '›_';
+  return m ? esc(m[1]) : '›_';
 }
 
 document.addEventListener('keydown', (event) => {
@@ -2903,10 +2921,49 @@ class ClaudePromptLog extends PromptLog {
 // The id predates the Claude prompts. VS Code keeps the place of the view by its id.
 const PROMPTS_VIEW = 'scmDiffStats.codex.prompts';
 
-// The kylie-waits mod records the background tasks of a Claude session at each
-// turn end that has one, and at the turn ends after it.
-function claudeTasksFile(id) {
-  return path.join(process.env.HOME || '', '.claude', 'kylie-waits', id + '.tasks.json');
+function claudeWaitFile(name) {
+  return path.join(process.env.HOME || '', '.claude', 'kylie-waits', name + '.json');
+}
+
+function minutesLeft(until) {
+  const minutes = Math.ceil((until - Date.now()) / 60000);
+  if (Number.isSafeInteger(minutes) && minutes > 0) return minutes + ' min';
+}
+
+// A one-time wakeup has a local minute, hour, day and month. Anchor the
+// year to the record so an expired wakeup cannot jump to next year.
+function scheduledWait(session, cache) {
+  const file = claudeWaitFile(session.id + '.wakeups');
+  const tasks = readJsonChanged(file, cache);
+  if (!Array.isArray(tasks) || cache[file].mtime < session.started) return;
+  const recorded = new Date(cache[file].mtime);
+  let next = Infinity;
+  for (const task of tasks) {
+    if (task?.recurring !== false || typeof task.schedule !== 'string') continue;
+    const fixed = /^(\d{1,2}) (\d{1,2}) (\d{1,2}) (\d{1,2}) \*$/.exec(task.schedule);
+    if (!fixed) continue;
+    const [, minute, hour, day, month] = fixed.map(Number);
+    const year = recorded.getFullYear() + (month - 1 < recorded.getMonth() ? 1 : 0);
+    const at = new Date(year, month - 1, day, hour, minute);
+    if (at.getMonth() !== month - 1 || at.getDate() !== day || at.getHours() !== hour || at.getMinutes() !== minute) continue;
+    if (at > Date.now()) next = Math.min(next, at.getTime());
+  }
+  return minutesLeft(next);
+}
+
+// The helper keys a held wait by the Claude process, which can be below
+// the terminal's shell. Its waiter must still be the session of that process.
+function claudeWaitLabel(label, session, cache) {
+  if (!/^\s*⏰/u.test(label)) return;
+  const held = session?.pid && readJsonChanged(claudeWaitFile(session.pid), cache);
+  const stale = Number.isFinite(held?.since) && held.since * 1000 < session.started;
+  if (held && held.waiter === session.id && !stale) {
+    if (held.kind === 'pr' && typeof held.serial === 'string' && /^[1-9]\d*$/.test(held.serial)) return 'PR ' + held.serial;
+    if (held.kind === 'time' && Number.isFinite(held.until)) return minutesLeft(held.until * 1000);
+  }
+  const blocked = /\[blocked: awaiting pr ([1-9]\d*)\]/i.exec(label);
+  if (blocked) return 'PR ' + blocked[1];
+  if (session) return scheduledWait(session, cache);
 }
 
 class Prompts {
@@ -2945,9 +3002,11 @@ class Prompts {
     for (const thread of list.waitThreads.values()) {
       if (!thread) continue;
       if (thread.pending?.until <= Date.now()) thread.pending = null;
-      const row = data.get(thread.target || thread.pending?.target);
+      const target = thread.target || thread.pending?.target;
+      const row = data.get(target);
       thread.mark = null;
       if (thread.target || row) thread.mark = row?.pr?.status === 'ready-to-land' ? CODEX_IDLE : '⏰';
+      thread.wait = thread.mark === '⏰' ? 'PR ' + path.basename(target).slice(3) : undefined;
     }
   }
 
@@ -3042,7 +3101,7 @@ class Prompts {
   async postTasks(log, session) {
     let tasks = { at: null, list: [] };
     try {
-      const { at, tasks: list } = JSON.parse(await fs.promises.readFile(claudeTasksFile(session.id), 'utf8'));
+      const { at, tasks: list } = JSON.parse(await fs.promises.readFile(claudeWaitFile(session.id + '.tasks'), 'utf8'));
       if (Number.isFinite(at) && Array.isArray(list) && !(at < session.started)) {
         tasks = { at, list: list.map(t => ({ type: String(t?.type), status: String(t?.status), description: String(t?.description ?? ''),
           detail: t?.command ?? t?.agent_type ?? t?.name ?? [t?.server, t?.tool].filter(Boolean).join(' ') })) };
@@ -3607,7 +3666,7 @@ function claudeRecord(pid) {
     const meta = JSON.parse(fs.readFileSync(path.join(process.env.HOME || '', '.claude', 'sessions', pid + '.json')));
     if (meta.pid !== pid || meta.entrypoint !== 'cli' || typeof meta.sessionId !== 'string'
       || typeof meta.cwd !== 'string' || procStat(pid).start !== String(meta.procStart)) return null;
-    return { id: meta.sessionId, cwd: meta.cwd, started: meta.startedAt };
+    return { id: meta.sessionId, cwd: meta.cwd, started: meta.startedAt, pid };
   } catch { return null; }
 }
 
@@ -3774,7 +3833,7 @@ function claudeReplyModel(line) {
 }
 
 // The Claude session that each terminal of this window showed at the last scan.
-const terminalSessions = new WeakMap(); // terminal → { id, cwd, started }
+const terminalSessions = new WeakMap(); // terminal → { id, cwd, started, pid }
 
 function claudeTranscript(session) {
   return path.join(process.env.HOME || '', '.claude', 'projects',
@@ -4029,6 +4088,7 @@ class StatsViewProvider {
     this.testing = []; // the PRs whose CI operation runs, as numbers
     this.queue = null; // what the Queue section shows
     this.queueCache = {};
+    this.waitCache = {};
     this.queueReading = false;
     this.terminalList = null; // gives each terminal its key, label and folder
     this.store = null; // the extension's global state, which keeps the pins
@@ -4369,8 +4429,10 @@ class StatsViewProvider {
       const { key, look, pin, match, postponed } = lookup(t);
       const codex = !!t.creationOptions?.env?.MINION_HQ_CODEX;
       const claude = !codex && runsClaude(t, look);
+      const wait = codex ? look.wait : claudeWaitLabel(look.label, terminalSessions.get(t), this.waitCache);
       terminalTrace?.state(t, match, codex ? 'codex' : claude ? 'claude' : 'other', look.label);
-      return { key, name: look.label, repoPath: match.row?.repoPath ?? null, active: t === active, claude, ...(codex ? { codex } : {}),
+      return { key, name: look.label, ...(wait ? { wait } : {}), repoPath: match.row?.repoPath ?? null, active: t === active,
+        claude, ...(codex ? { codex } : {}),
         fable: claude && /fable/i.test(terminalModel(t) || ''), pin, ...(postponed ? { postponed: true } : {}) };
     });
   }
@@ -4753,12 +4815,13 @@ class TerminalList {
     const shown = this.paneOf(terminal);
     const pane = shown && this.panes.get(shown.socket.join(' ') + '\n' + shown.target);
     const pid = this.pids.get(terminal);
-    let label = (pane && pane.title) || terminal.name, cwd = (pane && pane.cwd) || '';
+    let label = (pane && pane.title) || terminal.name, cwd = (pane && pane.cwd) || '', wait;
     // Codex drops its spinner when idle. Leave the launch name alone until a title arrives.
     if (pane?.title && terminal.creationOptions?.env?.MINION_HQ_CODEX) {
       if (/^[⠀-⣿]/u.test(label)) {
-        const mark = this.waitThread(pane)?.mark;
-        if (mark) label = mark + label.slice(1);
+        const thread = this.waitThread(pane);
+        if (thread?.mark) label = thread.mark + label.slice(1);
+        wait = thread?.wait;
       }
       if (!BUSY_TITLE.test(label) && !label.startsWith(CODEX_IDLE)) {
         label = CODEX_IDLE + ' ' + label.replace(/^✳\s*/, '');
@@ -4768,7 +4831,7 @@ class TerminalList {
       if (!cwd) try { cwd = fs.readlinkSync(`/proc/${pid}/cwd`); } catch {}
       if (!label) try { label = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch {}
     }
-    return { label: label || 'terminal', cwd };
+    return { label: label || 'terminal', cwd, ...(wait ? { wait } : {}) };
   }
 
   // Call done at once while the visible view's read each second keeps the pane

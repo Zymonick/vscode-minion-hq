@@ -224,9 +224,11 @@ test('a Codex PR wait follows the target and ends with the helper', t => {
   rename(1, 'pr-1778 goodsin (->pr-1752) [wip] piece code seasons');
   scan([first]);
   assert.deepEqual(marks(), ['⏰','⠙'], 'a subagent inherits the PR name but does not own its terminal');
+  assert.equal(list.look(terminals[0]).wait, 'PR 1752');
   fs.writeFileSync(path.join(titles, ids[1]), 'pr-1778: second owner');
   scan([first]);
   assert.deepEqual(marks(), ['⠙','⠙'], 'two registered owners are ambiguous');
+  assert.equal(list.look(terminals[0]).wait, undefined);
   fs.unlinkSync(path.join(titles, ids[1]));
   rename(1, 'Assess PR-1752 deployment safety');
   scan([first]);
@@ -238,6 +240,7 @@ test('a Codex PR wait follows the target and ends with the helper', t => {
   row.pr.status = 'ready-to-land';
   scan([first]);
   assert.equal(list.look(terminals[0]).label, '◆ ' + pane.title.slice(2));
+  assert.equal(list.look(terminals[0]).wait, undefined);
   assert.deepEqual(marks(), ['◆','⠙']);
   assert.equal(list.idle(terminals[0]), true);
   row.pr.status = 'testing';
@@ -279,7 +282,7 @@ function waitFixture(t) {
 }
 
 test('the next visible tick shows a wait for the registered PR owner before any helper scan', t => {
-  const {panel, files, home, add, tick, mark, row, target, intervals, advance} = waitFixture(t);
+  const {panel, files, home, add, tick, mark, row, target, intervals, advance, provider} = waitFixture(t);
   const titles = path.join(home, 'session-titles');
   fs.mkdirSync(titles);
   fs.writeFileSync(path.join(titles,ids[0]), 'pr-1778: piece code seasons');
@@ -292,6 +295,7 @@ test('the next visible tick shows a wait for the registered PR owner before any 
   const prompt = user('$wait 1752', 'one', [{type:'skill', name:'wait'}]);
   assert.equal(add(prompt.slice(0,-3)), '⠙');
   assert.equal(add(prompt.slice(-3)), '⏰');
+  assert.equal(provider.terminals()[0].wait, 'PR 1752');
   assert.equal(intervals.size, 1);
   advance(7000);
   scan([]);
@@ -304,6 +308,7 @@ test('the next visible tick shows a wait for the registered PR owner before any 
   assert.equal(mark(), '◆');
   scan([]);
   assert.equal(mark(), '⠙', 'resumes on helper exit');
+  assert.equal(provider.terminals()[0].wait, undefined);
 });
 
 test('an early clock ends on failure, cancellation, rollback, a new prompt or timeout', t => {

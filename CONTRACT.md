@@ -591,6 +591,17 @@ The row keeps the terminal name until the pane supplies a title. It shows
 the Codex spinner at work and one `◆` before the title at idle. A Codex
 title that starts with `✳` or `◆` shows only one `◆`. Claude keeps `✳`.
 
+On terminal rows and PR rows, a clock shows the target PR or the minutes
+left, rounded up. A narrow PR row shortens `PR 1752` to `1752` and `7 min`
+to `7m`. Its tooltip keeps the full text. The detail disappears with the
+clock. It changes neither the terminal title nor the PR that owns the row.
+
+For Claude, use the current session's PR or time from
+`~/.claude/kylie-waits/<pid>.json`, then an explicit `[blocked: awaiting pr N]`
+in the title, then the next fixed one-time wakeup in `<session>.wakeups.json`.
+For Codex, use the target of the command or live helper below. A clock without
+a known target or time stays alone. Use the existing terminal refresh.
+
 When Codex records an exact `$wait N`, `$wait pr-N` or `/wait N` command
 for a current Kylie PR, replace the spinner with `⏰` on the next visible
 terminal refresh. For each busy Codex terminal without a confirmed wait,

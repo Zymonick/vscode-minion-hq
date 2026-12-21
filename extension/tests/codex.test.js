@@ -22,8 +22,10 @@ function fixture(result, panes = () => '') {
   };
   const cp = { execFile: (file, args, opts, done) => {
     calls.push([file, ...args]);
+    if (args.includes('list-clients')) return done(null,
+      'S\tpr-7\t10\t0\t17\nS\tpr-8\t11\t1\t18\nC\tpr-8\t' + process.pid + '\t/dev/pts/1\nS\tunrelated\t12\t0\t19\n');
     if (args.includes('list-panes')) return done(null, panes());
-    done(null, file === 'tmux' ? 'pr-7 0\npr-8 1\nunrelated 0\n' : JSON.stringify(result), '');
+    done(null, JSON.stringify(result), '');
   }};
   const api = vm.runInNewContext(source + '\nagentExecutable = x => x; ({ TerminalList, StatsViewProvider, openCodex, restoreCodex, toggleCodexWait, deliverCodexWaits });', {
     module: { exports: {} }, process, Buffer,
@@ -64,6 +66,15 @@ test('restore attaches only detached Codex panes and keeps focus', async () => {
   assert.equal(f.terminals.length, 1);
   assert.deepEqual([...f.terminals[0].creationOptions.shellArgs.slice(-3)], ['attach-session', '-t', '=pr-7']);
   assert.deepEqual(f.terminals[0].shown, [true]);
+});
+
+test('restore attaches a Codex client left on a disconnected server without starting another thread', async () => {
+  const f = fixture({});
+  await f.restoreCodex(new Set([process.pid]));
+  await f.restoreCodex(new Set([process.pid]));
+  assert.deepEqual(f.terminals.map(t => [...t.creationOptions.shellArgs.slice(-3)]),
+    [['attach-session', '-t', '=pr-7'], ['attach-session', '-t', '=pr-8']]);
+  assert.deepEqual(f.terminals.map(t => t.shown), [[true], [true]]);
 });
 
 test('a deployment of the selected PR releases its thread once, unless cancelled', async () => {
@@ -138,7 +149,7 @@ test('new and restored Codex terminals follow their own titles and activity on o
   ].join('\n');
   await new Promise(done => list.readPanes(done));
   assert.deepEqual(f.calls.map(c => c.slice(0, 4)), [
-    ['tmux', '-L', 'minion-codex', 'list-sessions'],
+    ['tmux', '-L', 'minion-codex', 'list-panes'],
     ['tmux', '-L', 'minion-codex', 'list-panes'],
   ]);
   assert.deepEqual(names(), ['⠹ Add two slides | kylie', '◆ Fix titles | kylie', '◆ pr-7 review']);

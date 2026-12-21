@@ -36,7 +36,7 @@ function fixture() {
   const api = vm.runInNewContext(source + `
     agentExecutable = name => name;
     lookupCodex = async () => '${thread}';
-    readOut = async () => 'new-abcdef0123456789 0';
+    readTmuxState = async () => ({ sessions: [{ name: 'new-abcdef0123456789', attached: 0 }], clients: [] });
     ({ registerTerminals, TerminalList, StatsViewProvider, openCodex, restoreCodex, attachTerminal });
   `, { module: { exports: {} }, process, Buffer, require: n => n === 'vscode' ? vscode : require(n) });
   const provider = new api.StatsViewProvider();

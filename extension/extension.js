@@ -2181,7 +2181,7 @@ function codexWait(cmd, environ, worktrees = path.dirname(CI_DIR)) {
 }
 
 // The claude and codex processes of the machine.
-function agentProcesses(waits) {
+function agentProcesses(waits, startup) {
   const candidates = [];
   let pids = [];
   try { pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch { return candidates; }
@@ -2194,6 +2194,7 @@ function agentProcesses(waits) {
     } catch { continue; }
     if (!cmd.length) continue;
     const exe = path.basename(cmd[0]);
+    if (startup && exe === 'node' && cmd.includes('--type=ptyHost')) startup.hosts.set(+pid, cmd);
     let kind = null;
     if (exe === 'claude' || cmd[0].includes('native-binary/claude')) kind = 'claude';
     else if (exe === 'codex') kind = 'codex';
@@ -2204,6 +2205,7 @@ function agentProcesses(waits) {
       }
       continue;
     }
+    if (startup && kind === 'claude' && cmd[1] === 'attach' && cmd[2]) startup.jobs.push({ ppid, job: cmd[2] });
     candidates.push({ pid: +pid, ppid, kind, cwd, start, server: cmd.includes('app-server') });
   }
   return candidates;
@@ -3091,13 +3093,10 @@ function codexPane(key, cwd, args, source, mode, background = false) {
   showTerminal(t, source, background);
 }
 
-async function restoreCodex() {
-  const tmux = agentExecutable('tmux');
-  if (!tmux) return;
-  const sessions = await readOut(tmux, ['-L', CODEX_SOCKET, 'list-sessions', '-F', '#{session_name} #{session_attached}']);
-  for (const row of (sessions || '').split('\n')) {
-    const key = /^(pr-[1-9]\d*|new-[a-f0-9]+) 0$/.exec(row)?.[1];
-    if (key && !codexTerminal(key) && !openingCodex.has(key)) {
+async function restoreCodex(disconnected) {
+  const tmux = await readTmuxState(CODEX_SOCKET);
+  for (const { name: key } of restorableSessions(tmux, disconnected)) {
+    if (/^(pr-[1-9]\d*|new-[a-f0-9]+)$/.test(key) && !codexTerminal(key) && !openingCodex.has(key)) {
       codexPane(key, KYLIE, ['attach-session', '-t', '=' + key], 'codex.restore', 'attach', true);
     }
   }
@@ -3317,7 +3316,7 @@ async function openClaude(repo, source = 'claude.pr') {
   }
   const pid = record?.pid;
   if (pid) {
-    const tmux = await claudeTmux();
+    const tmux = await readTmuxState('claude');
     const running = await terminalRunning(pid, tmux);
     if (running) return showTerminal(running, source);
     const pane = tmux.sessions.find((s) => s.pid === pid);
@@ -3403,12 +3402,59 @@ function claimRestore(now = Date.now()) {
   } catch { return false; }
 }
 
-// The tmux sessions of the socket `claude` with their pane process, and the
+// An update can leave terminals on the old VS Code server for three hours.
+// A reconnect supersedes an earlier disconnect. Never take over a client.
+function disconnectedServer(cmd, current = process.execPath) {
+  const root = path.join(process.env.HOME || '', '.vscode-server');
+  const servers = path.join(root, 'cli', 'servers');
+  const at = cmd.indexOf('--logsPath');
+  const logs = at >= 0 && cmd[at + 1];
+  if (!logs || path.dirname(logs) !== path.join(root, 'data', 'logs')
+    || !/^\d{8}T\d{6}$/.test(path.basename(logs)) || cmd[0] === current
+    || ![cmd[0], current].every(file => /^Stable-[a-f0-9]{40}\/server\/node$/.test(path.relative(servers, file)))) return false;
+  try {
+    const file = path.join(logs, 'remoteagent.log');
+    if (fs.statSync(file).size > 1024 * 1024) return false;
+    const connections = new Map();
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line.includes('[ManagementConnection]')) continue;
+      const match = /\[([a-f0-9]{8})\]\[ManagementConnection\] (.*)/.exec(line);
+      if (!match) return false;
+      if (match[2] === 'Unknown reconnection token (never seen).') continue;
+      connections.set(match[1], match[2]);
+    }
+    const last = [...connections.values()];
+    return last.some(msg => msg.startsWith('The client has disconnected, will wait for reconnection'))
+      && last.every(msg => msg.startsWith('The client has disconnected')
+        || /^The reconnection (short )?grace time of .+ has expired,/.test(msg));
+  } catch { return false; }
+}
+
+function recoveryTargets(startup, current) {
+  const disconnected = new Set();
+  for (const [pid, cmd] of startup.hosts) if (disconnectedServer(cmd, current)) disconnected.add(pid);
+  const jobs = new Set(startup.jobs.map(c => c.job));
+  for (const c of startup.jobs) if (!disconnected.has(c.ppid)) jobs.delete(c.job);
+  for (const t of attachTerminals) jobs.delete(t.creationOptions.shellArgs[1]);
+  return { disconnected, jobs };
+}
+
+function restorableSessions({ sessions, clients }, disconnected) {
+  return sessions.filter(s => {
+    if (s.attached === 0) return true;
+    if (!disconnected?.size) return false;
+    const viewers = clients.filter(c => c.name === s.name);
+    return viewers.length === s.attached && viewers.every(c =>
+      [...ancestors(c.pid)].some(pid => disconnected.has(pid)));
+  });
+}
+
+// The tmux sessions of a socket with their pane process, and the
 // clients that show them. Without tmux or its server, both lists are empty.
-function claudeTmux() {
+function readTmuxState(socket) {
   const tmux = agentExecutable('tmux');
   if (!tmux) return Promise.resolve(NO_TMUX);
-  const args = ['-L', 'claude', 'list-panes', '-a', '-F',
+  const args = ['-L', socket, 'list-panes', '-a', '-F',
     'S\t#{session_name}\t#{session_created}\t#{session_attached}\t#{pane_pid}',
     ';', 'list-clients', '-F', 'C\t#{session_name}\t#{client_pid}\t#{client_tty}'];
   return new Promise((resolve) => cp.execFile(tmux, args, { env: process.env, timeout: 3000 }, (err, stdout) => {
@@ -3745,27 +3791,27 @@ function terminalModel(terminal) {
   return model;
 }
 
-// In record order, each session in a tmux session that no client shows and no
-// restored terminal holds (marked) is attached, and each session that no longer
+// In record order, attach available sessions outside restored terminals
+// (marked), including those on a disconnected build. A session that no longer
 // runs resumes in its folder, with continue when its last turn did not finish.
 // Then the other such tmux sessions are attached,
 // in start order. No terminal takes focus.
-function restoreClaudeSessions(recorded, tmux, marked = new Set()) {
+function restoreClaudeSessions(recorded, tmux, marked = new Set(), disconnected) {
+  const available = new Set(restorableSessions(tmux, disconnected).filter(s => !marked.has(s.name)));
   const panes = new Map();
   for (const s of tmux.sessions) {
     const session = claudeRecord(s.pid);
     if (session) panes.set(session.id, s);
   }
-  const attached = new Set();
   const attach = (s) => {
-    attached.add(s.name);
+    available.delete(s);
     attachClaudeTmux(s.name);
     log(`claude restore: attached ${s.name}`);
   };
   const projects = path.join(process.env.HOME || '', '.claude', 'projects');
   for (const session of recorded) {
     const pane = panes.get(session.id);
-    if (pane && !pane.attached && !marked.has(pane.name)) {
+    if (available.has(pane)) {
       attach(pane);
       continue;
     }
@@ -3781,8 +3827,7 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set()) {
     claudeTerminal(session.cwd, ['--resume', session.id, ...(unfinished ? ['continue'] : [])]);
     log(`claude restore: resumed ${session.id} in ${session.cwd}${unfinished ? ' with continue, its last turn did not finish' : ''}`);
   }
-  const rest = tmux.sessions.filter((s) => !s.attached && !attached.has(s.name) && !marked.has(s.name))
-    .sort((a, b) => a.created - b.created);
+  const rest = [...available].sort((a, b) => a.created - b.created);
   rest.forEach(attach);
   if (!recorded.length && !rest.length) log('claude restore: nothing recorded');
 }
@@ -3793,7 +3838,8 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set()) {
 // terminal that runs `claude attach <job id>` in the session's folder. The
 // terminal stays in the background: a fork can start while Simon reads or types
 // in another terminal, so neither the focus nor the visible terminal changes.
-// Only a /fork-pr session opens: Kylie's scripts/fork-session names it with
+// Except for an existing attach on a disconnected build, only a /fork-pr
+// session opens. Kylie's scripts/fork-session names it with
 // FORK_NAME_SUFFIX until it creates its PR. A session that Simon moved to the
 // background or started in `claude agents` already has his attention there.
 const FORK_NAME_SUFFIX = ' (Branch)';
@@ -3810,7 +3856,7 @@ function attachTerminal(meta, claude, env, source = 'claude.background') {
   return terminal;
 }
 
-function attachBackgroundSessions(attached, since) {
+function attachBackgroundSessions(attached, since, recover) {
   const dir = path.join(process.env.HOME || '', '.claude', 'sessions');
   const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
   let names;
@@ -3819,8 +3865,9 @@ function attachBackgroundSessions(attached, since) {
     let meta;
     try {
       meta = JSON.parse(fs.readFileSync(path.join(dir, name)));
-      if (meta.kind !== 'bg' || attached.has(meta.sessionId) || !(meta.startedAt >= since)) continue;
-      if (typeof meta.name !== 'string' || !meta.name.endsWith(FORK_NAME_SUFFIX)) continue;
+      if (meta.kind !== 'bg' || attached.has(meta.sessionId)) continue;
+      if (!recover?.has(attachJob(meta))
+        && !(meta.startedAt >= since && typeof meta.name === 'string' && meta.name.endsWith(FORK_NAME_SUFFIX))) continue;
       if (!folders.some((f) => meta.cwd === f || meta.cwd.startsWith(f + path.sep))) continue;
       if (procStat(meta.pid).start !== String(meta.procStart)) continue;
     } catch { continue; /* not a session record, or its process has exited */ }
@@ -4970,14 +5017,17 @@ function activate(context) {
 
   // Until a scan writes the host's record, the record of this workspace stands in.
   const restore = readRestoreRecord() || context.workspaceState.get(RESTORE_KEY, []);
-  if (claimRestore()) {
+  const startup = claimRestore() ? { hosts: new Map(), jobs: [] } : null;
+  if (startup) {
     terminalsSettled().then(async () => {
-      const tmux = await claudeTmux();
+      const tmux = await readTmuxState('claude');
       const marked = await markedTmuxSessions();
       for (const name of marked) log(`claude restore: ${name} is in a terminal that VS Code restored`);
       openShellTerminals();
-      restoreClaudeSessions(restore, tmux, marked);
-      restoreCodex().catch(e => log('Codex restore: ' + e.message));
+      const { disconnected, jobs } = recoveryTargets(startup);
+      restoreClaudeSessions(restore, tmux, marked, disconnected);
+      restoreCodex(disconnected).catch(e => log('Codex restore: ' + e.message));
+      if (jobs.size) attachBackgroundSessions(attached, activated, jobs);
     });
   } else log('claude restore: another window restores');
   const attached = new Set(), activated = Date.now();
@@ -4987,7 +5037,7 @@ function activate(context) {
     if (recording) return;
     recording = true;
     try {
-      const tmux = await claudeTmux();
+      const tmux = await readTmuxState('claude');
       await mapTmuxTerminals(tmux);
       const stored = readRestoreRecord(), recorded = stored || [];
       const shown = await claudeTerminalSessions(tmux);
@@ -5004,15 +5054,15 @@ function activate(context) {
     }
   };
 
-  const scanProcesses = () => {
+  const scanProcesses = (startup) => {
     const waits = [];
-    const procs = agentProcesses(waits);
+    const procs = agentProcesses(waits, startup);
     provider.refreshQueue(procs);
     const logs = codexLogs(procs);
     prompts.loaded(procs, logs, waits);
     return { procs, logs };
   };
-  scanProcesses();
+  scanProcesses(startup);
   const agentPoll = setInterval(() => {
     const { procs, logs } = scanProcesses();
     const a = scanAgents(provider.repos, procs, logs);

@@ -312,7 +312,8 @@ without a prompt. For a first session give the worktree path and the same
 handoff and status checks as for Claude. Start in Kylie so that its trusted
 hooks apply and the terminal survives removal of the worktree. One pane
 per PR in the minion-codex tmux server survives a disconnect. At window
-restore, attach its detached panes without focus. A closed terminal
+restore, attach its detached panes and those that only a
+[disconnected VS Code server](#claude-session-restore) shows, without focus. A closed terminal
 detaches the pane. Exit Codex to end its session.
 
 Ctrl+Shift+C (Cmd+Shift+C on a Mac) runs New Codex Session anywhere in
@@ -483,6 +484,13 @@ Claude sessions at their tab places:
   one without its transcript, does neither. Then each other tmux session of
   the socket that no client shows is attached, in start order. No terminal
   takes focus.
+- After a VS Code update, a disconnected server can keep its terminal
+  clients for three hours. At startup, use the first process scan to find
+  terminal hosts of another VS Code Stable build. Check the connection log
+  of each such server once. It must show a client that waits for a
+  reconnect and no connected window. If all clients of a Claude or Codex
+  session belong to such hosts, attach it as a detached session. Leave the
+  old clients alone. A client of unknown origin prevents this action.
 - The Claude control of a PR row focuses the terminal of a tmux client that
   shows the PR's session, or attaches the session when no client shows it.
 - Closing a terminal yourself ends the tmux session that it shows. A terminal
@@ -666,8 +674,10 @@ ends with ` (Branch)` opens: Kylie's `scripts/fork-session` gives each fork
 that name until the fork creates its PR. A session that Simon moved to the
 background, as with «Move to background and exit» of `/exit`, or started in
 `claude agents`, stays detached. Each session opens once per
-window; a session that started earlier, or whose process start time does not
-match its record, stays detached. `/exit` or ← in `claude attach` keeps the
+window. A session that started earlier stays detached unless only a
+[disconnected VS Code server](#claude-session-restore) still has its
+`claude attach` terminal. A session whose process start time does not
+match its record always stays detached. `/exit` or ← in `claude attach` keeps the
 session running and turns the process into `claude agents`, whose prompt
 starts a new session. Within one second, Minion HQ then closes that attach
 terminal. The `Minion HQ` output channel logs each opened and closed session.

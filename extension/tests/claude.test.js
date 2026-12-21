@@ -73,7 +73,7 @@ function fixture(t) {
     TerminalExitReason: { Unknown: 0, Shutdown: 1, Process: 2, User: 3, Extension: 4 },
   };
   const env = { ...process.env, HOME: home, PATH: bin };
-  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, claudeTmux, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
+  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, readTmuxState, disconnectedServer, recoveryTargets, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
     module: { exports: {} }, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
     process: Object.assign(Object.create(process), { env }),
     require: (name) => name === 'vscode' ? vscode : require(name),
@@ -412,7 +412,7 @@ test("a terminal that attaches a tmux session shows that session's Claude, in te
   f.live(own, alone);
   f.terminals.push(f.terminal('tmux', client), f.terminal('claude', alone));
   f.tmuxState([['claude-kylie', 100, 1, pane]], [['claude-kylie', client]]);
-  const tmux = await f.claudeTmux();
+  const tmux = await f.readTmuxState('claude');
   await f.mapTmuxTerminals(tmux);
   const ids = async () => JSON.parse(JSON.stringify(await f.claudeTerminalSessions(tmux))).map((s) => s.id);
   assert.deepEqual(await ids(), [inTmux, own]);
@@ -460,14 +460,14 @@ test("the host's sessions are the Claude sessions in tmux in start order, then t
   f.live(own, process.pid);
   f.terminals.push(f.terminal('claude', process.pid));
   f.tmuxState([['claude-kylie', 200, 1, pane1], ['claude-kylie-2', 100, 0, pane2], ['claude-other', 50, 0, 999999999]]);
-  const tmux = await f.claudeTmux();
+  const tmux = await f.readTmuxState('claude');
   assert.deepEqual(JSON.parse(JSON.stringify(tmux.sessions.map((s) => s.name))), ['claude-kylie', 'claude-kylie-2', 'claude-other']);
   assert.deepEqual(JSON.parse(JSON.stringify(f.claudeSessions(tmux, await f.claudeTerminalSessions(tmux)))).map((s) => s.id),
     [early, late, own]);
   assert.match(f.tmuxCalls()[0], /^-L claude list-panes -a -F .* ; list-clients -F /);
 
   fs.rmSync(f.tmux);
-  assert.deepEqual(JSON.parse(JSON.stringify(await f.claudeTmux())), { sessions: [], clients: [] }, 'no tmux');
+  assert.deepEqual(JSON.parse(JSON.stringify(await f.readTmuxState('claude'))), { sessions: [], clients: [] }, 'no tmux');
 });
 
 test('the record is a file of the host, and only the first window that activates restores', (t) => {
@@ -503,7 +503,7 @@ test('recorded sessions are attached in tmux or resume in their folder, in recor
     { id: detached, cwd: f.workspace },
     { id: shown, cwd: f.workspace },
     { id: running, cwd: f.workspace },
-  ], await f.claudeTmux());
+  ], await f.readTmuxState('claude'));
   const attach = f.attach;
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [
     { cwd: f.repo, shellPath: '/bin/bash', shellArgs: ['-ic', `claude --resume ${resumed}`] },
@@ -522,6 +522,55 @@ test('recorded sessions are attached in tmux or resume in their folder, in recor
   f.logged.length = 0;
   f.restoreClaudeSessions([], { sessions: [], clients: [] });
   assert.deepEqual(f.logged, ['claude restore: nothing recorded']);
+});
+
+test('only a different VS Code build with no connected window can release its terminals', t => {
+  const f = fixture(t);
+  const root = path.join(f.env.HOME, '.vscode-server');
+  const node = c => path.join(root, 'cli', 'servers', 'Stable-' + c.repeat(40), 'server', 'node');
+  const logs = path.join(root, 'data', 'logs', '20261221T115017');
+  fs.mkdirSync(logs, { recursive: true });
+  const file = path.join(logs, 'remoteagent.log');
+  const cmd = [node('a'), 'bootstrap-fork.js', '--type=ptyHost', '--logsPath', logs];
+  const check = () => f.disconnectedServer(cmd, node('b'));
+  const record = (msg, id = 'f7e1b09b') =>
+    fs.appendFileSync(file, '[info] [<unknown>][' + id + '][ManagementConnection] ' + msg + '\n');
+  const waiting = 'The client has disconnected, will wait for reconnection 3h before disposing...';
+  assert.equal(check(), false);
+  record('Unknown reconnection token (never seen).', '93e29d76');
+  record('New connection established.');
+  assert.equal(check(), false);
+  record(waiting);
+  assert.equal(check(), true);
+  assert.equal(f.disconnectedServer(cmd, node('a')), false);
+  assert.equal(f.disconnectedServer(cmd, '/usr/bin/node'), false);
+  record('The client has reconnected.');
+  assert.equal(check(), false);
+  record(waiting);
+  record('New connection established.', 'abc45678');
+  assert.equal(check(), false);
+  record('The client has disconnected gracefully, so the connection will be disposed.', 'abc45678');
+  assert.equal(check(), true);
+  const startup = { hosts: new Map([[10, cmd]]), jobs: [
+    { ppid: 10, job: 'old' }, { ppid: 10, job: 'both' }, { ppid: 11, job: 'both' }, { ppid: 11, job: 'current' },
+  ] };
+  const { jobs, disconnected } = f.recoveryTargets(startup, node('b'));
+  assert.deepEqual([...jobs], ['old']);
+  assert.deepEqual([...disconnected], [10]);
+  record('unknown record');
+  assert.equal(check(), false);
+});
+
+test('restore attaches Claude only when all clients belong to the disconnected server', async t => {
+  const f = fixture(t);
+  const old = f.child();
+  f.tmuxState([
+    ['old', 1, 1, 100], ['both', 2, 2, 101], ['missing', 3, 1, 102], ['marked', 4, 1, 103],
+  ], [['old', old], ['both', old], ['both', 1], ['marked', old]]);
+  f.restoreClaudeSessions([], await f.readTmuxState('claude'), new Set(['marked']), new Set([process.pid]));
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [f.attach('old')]);
+  assert.deepEqual(f.shown, []);
+  assert.equal(f.tmuxCalls().length, 1, 'neither detach nor kill a client');
 });
 
 test('a restored session whose last turn did not finish resumes with continue', (t) => {
@@ -598,7 +647,7 @@ test('a session whose folder a restored terminal waits in is neither attached no
   f.terminals.push(f.terminal('bash', shell.pid), f.terminal('bash', 0));
   const marked = await f.markedTmuxSessions();
   assert.deepEqual([...marked], ['claude-kylie']);
-  f.restoreClaudeSessions([{ id: held, cwd: f.workspace }, { id: free, cwd: f.workspace }], await f.claudeTmux(), marked);
+  f.restoreClaudeSessions([{ id: held, cwd: f.workspace }, { id: free, cwd: f.workspace }], await f.readTmuxState('claude'), marked);
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [f.attach('claude-kylie-2'), f.attach('claude-kylie-3')]);
   assert.deepEqual(fs.readdirSync(path.dirname(mark)).sort(), ['claude-kylie', 'claude-kylie-2', 'claude-kylie-3'],
     'each attached terminal waits in the folder of its session');
@@ -658,7 +707,7 @@ test('closing a terminal yourself ends the tmux session it shows; a closing wind
   const mine = f.terminal('tmux', client), other = f.terminal('bash', 1);
   f.terminals.push(mine, other);
   f.tmuxState([['claude-kylie', 100, 1, 999999999]], [['claude-kylie', client]]);
-  await f.mapTmuxTerminals(await f.claudeTmux());
+  await f.mapTmuxTerminals(await f.readTmuxState('claude'));
   const calls = f.tmuxCalls().length;
   mine.exitStatus = { code: undefined, reason: 1 };
   f.closeClaudeTmux(mine);
@@ -683,8 +732,8 @@ test('a terminal that came back from an earlier window shows its session in a ne
   f.terminals.push(f.terminal('tmux', old), f.terminal('tmux', restored), f.terminal('tmux', young));
   f.tmuxState([['claude-kylie', 100, 1, 999999999], ['claude-kylie-2', 101, 1, 999999998], ['claude-kylie-3', 102, 1, 999999997]],
     [['claude-kylie', old, '/dev/pts/9'], ['claude-kylie-2', restored, '/dev/pts/10'], ['claude-kylie-3', young, '/dev/pts/11']]);
-  await f.mapTmuxTerminals(await f.claudeTmux());
-  await f.mapTmuxTerminals(await f.claudeTmux());
+  await f.mapTmuxTerminals(await f.readTmuxState('claude'));
+  await f.mapTmuxTerminals(await f.readTmuxState('claude'));
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [f.attach('claude-kylie')]);
   assert.deepEqual(f.shown, [], 'no terminal takes focus');
   const detached = () => f.tmuxCalls().filter((c) => c.includes('detach-client'));
@@ -736,6 +785,22 @@ test('a new /fork-pr background session of the workspace opens once in a backgro
   ]);
   assert.deepEqual(f.shown, []);
   assert.deepEqual(f.logged, [`claude attach: opened 3fc61690 in ${f.workspace}`]);
+});
+
+test('only the old background job with a lost attach terminal opens again, once', t => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({
+    pid: process.pid, procStart: procStart(process.pid), cwd: f.workspace, kind: 'bg', startedAt: 2000,
+    sessionId: '3fc61690-94a5-4734-aecc-85db7e5b042d', jobId: '3fc61690', name: 'pr-7',
+  }));
+  const attached = new Set();
+  f.attachBackgroundSessions(attached, 3000, new Set(['abcd1234']));
+  assert.deepEqual(f.created, []);
+  for (let i = 0; i < 2; i++) f.attachBackgroundSessions(attached, 3000, new Set(['3fc61690']));
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [
+    { cwd: f.workspace, shellPath: f.claude, shellArgs: ['attach', '3fc61690'] },
+  ]);
+  assert.deepEqual(f.shown, []);
 });
 
 // A process whose command line is `<node> <word>`, as `claude attach <id>` turns

@@ -3409,9 +3409,16 @@ function disconnectedServer(cmd, current = process.execPath) {
   const servers = path.join(root, 'cli', 'servers');
   const at = cmd.indexOf('--logsPath');
   const logs = at >= 0 && cmd[at + 1];
-  if (!logs || path.dirname(logs) !== path.join(root, 'data', 'logs')
-    || !/^\d{8}T\d{6}$/.test(path.basename(logs)) || cmd[0] === current
+  if (!logs || cmd[0] === current
     || ![cmd[0], current].every(file => /^Stable-[a-f0-9]{40}\/server\/node$/.test(path.relative(servers, file)))) return false;
+  return serverLeft(logs);
+}
+
+// True when the VS Code server that writes `logs` has no connected window:
+// at least one window waits for a reconnect, and each other one has gone.
+function serverLeft(logs) {
+  const root = path.join(process.env.HOME || '', '.vscode-server');
+  if (!logs || path.dirname(logs) !== path.join(root, 'data', 'logs') || !/^\d{8}T\d{6}$/.test(path.basename(logs))) return false;
   try {
     const file = path.join(logs, 'remoteagent.log');
     if (fs.statSync(file).size > 1024 * 1024) return false;
@@ -3912,6 +3919,8 @@ async function closeLeftAttachTerminals() {
 // mod shows.
 const USER_RUN_DIR = '/tmp/kylie-pr';
 const USER_RUN_MAX_AGE_MS = 60000;
+// The log folder of this window's VS Code server, data/logs/<start>, set at activation.
+let serverLogs = null;
 const USER_RUN_WORD = {
   land: /^(?:--force|--notest|all|(?:pr-)?\d+|[a-z0-9]+(?:-[a-z0-9]+){2})$/,
   remove: /^(?:--force|(?:pr-)?\d+)$/,
@@ -3935,12 +3944,15 @@ function userRunLine({ verb, words, base }, kylie = KYLIE) {
 }
 
 // A request is taken by deleting it, so only one window asks; an old request
-// (its /land has given up) is deleted without a dialog.
-function takeUserRunRequests(dir = USER_RUN_DIR, kylie = KYLIE, now = Date.now()) {
+// (its /land has given up) is deleted without a dialog. A window whose VS Code
+// server has lost its client, as the old build after an update, takes none:
+// its terminal would never start.
+function takeUserRunRequests(dir = USER_RUN_DIR, kylie = KYLIE, now = Date.now(), logs = serverLogs) {
   if (!(vscode.workspace.workspaceFolders || []).some((f) => f.uri.fsPath === kylie)) return;
   const requests = path.join(dir, 'requests');
   let names;
   try { names = fs.readdirSync(requests); } catch { return; }
+  if (names.length && serverLeft(logs)) return;
   for (const name of names) {
     const file = path.join(requests, name);
     let text, age;
@@ -4875,6 +4887,7 @@ function registerTerminals(context, provider) {
 }
 
 function activate(context) {
+  if (context.logUri) serverLogs = path.dirname(path.dirname(context.logUri.fsPath));
   const provider = new StatsViewProvider();
   provider.terminalList = new TerminalList();
   provider.store = context.globalState;

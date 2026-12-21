@@ -740,6 +740,11 @@ commands that named `ci land` when `/land` opened a PowerShell window:
 
 - A request with another verb, a word outside the verb's documented target and
   flag forms, or an age over 60 s is deleted and logged; nothing runs.
+- A window whose VS Code server has no connected client takes no request,
+  because its terminal never starts: its server's `remoteagent.log` shows a
+  client that waits for a reconnect and no connected client, as on the old
+  build for three hours after a VS Code update. The request stays for a
+  connected window.
 - A `land` request runs at once. A `remove` request deletes a PR, so a modal
   dialog first asks `Run ci remove <words>?`. The run opens an unfocused
   terminal in the Kylie checkout that runs the verb, writes its output to

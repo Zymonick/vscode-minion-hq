@@ -33,7 +33,8 @@ function fixture(t, { folders, answer } = {}) {
       getConfiguration: () => ({ get: () => '' }) },
   };
   const api = vm.runInNewContext(source + '\n({ StatsViewProvider, takeUserRunRequests, userRunRequest });', {
-    module: { exports: {} }, Buffer, setTimeout, clearTimeout, setInterval, clearInterval, process,
+    module: { exports: {} }, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
+    process: Object.assign(Object.create(process), { env: { ...process.env, HOME: root } }),
     require: (name) => name === 'vscode' ? vscode : require(name),
   });
   new api.StatsViewProvider(); // opens the output channel
@@ -43,11 +44,16 @@ function fixture(t, { folders, answer } = {}) {
     const when = new Date(Date.now() - ageMs);
     fs.utimesSync(file, when, when);
   };
+  // The log folder of this window's VS Code server, with its connection log.
+  const logs = path.join(root, '.vscode-server', 'data', 'logs', '20261221T115017');
+  fs.mkdirSync(logs, { recursive: true });
+  const connection = (msg, id = 'f7e1b09b') => fs.appendFileSync(path.join(logs, 'remoteagent.log'),
+    '[info] [<unknown>][' + id + '][ManagementConnection] ' + msg + '\n');
   const take = async () => {
-    api.takeUserRunRequests(root, kylie);
+    api.takeUserRunRequests(root, kylie, Date.now(), logs);
     await new Promise((resolve) => setImmediate(resolve));
   };
-  return { ...api, root, kylie, requests, created, asked, logged, request, take };
+  return { ...api, root, kylie, requests, created, asked, logged, request, take, connection };
 }
 
 test('a land request runs at once in an unfocused terminal of the Kylie checkout', async (t) => {
@@ -65,6 +71,19 @@ test('a land request runs at once in an unfocused terminal of the Kylie checkout
   await f.take();
   assert.equal(f.created.length, 1, 'a taken request never runs twice');
   assert.deepEqual(f.logged, ['user run: started ci land 1260 --notest']);
+});
+
+test('a window whose VS Code server lost its client leaves the request to a connected window', async (t) => {
+  const f = fixture(t);
+  f.connection('New connection established.');
+  f.connection('The client has disconnected, will wait for reconnection 3h before disposing...');
+  f.request('land-1792.json', { words: ['1792'] });
+  await f.take();
+  assert.deepEqual(f.created, [], 'its terminal would never start');
+  assert.deepEqual(fs.readdirSync(f.requests), ['land-1792.json'], 'the request stays for another window');
+  f.connection('The client has reconnected.');
+  await f.take();
+  assert.deepEqual(f.created.map((c) => c.name), ['ci land 1792']);
 });
 
 test('a remove request runs after approval in a modal dialog', async (t) => {

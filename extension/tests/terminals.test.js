@@ -13,18 +13,22 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8
 function fixture(modules = {}) {
   const shown = [], commands = new Map();
   const vscode = {
-    window: { terminals: [], activeTerminal: undefined },
+    window: { terminals: [], activeTerminal: undefined, createOutputChannel: () => ({ appendLine() {} }) },
     commands: { registerCommand: (id, handler) => { commands.set(id, handler); return { dispose() {} }; } },
   };
   const terminal = (name, extra = {}) => ({
     name, ...extra,
     show() { shown.push(this.name); vscode.window.activeTerminal = this; },
   });
-  const api = vm.runInNewContext(source + '\n({ TerminalList, tmuxTerminals, tmuxAttachOf });', {
+  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, terminalSessions, tmuxTerminals, tmuxAttachOf });', {
     module: { exports: {} }, Buffer, process, setTimeout, clearTimeout, setInterval, clearInterval,
     require: (name) => name === 'vscode' ? vscode : modules[name] || require(name),
   });
-  return { list: new api.TerminalList(), vscode, terminal, shown, commands,
+  const provider = new api.StatsViewProvider();
+  const list = new api.TerminalList();
+  provider.terminalList = list;
+  list.commands(provider);
+  return { list, provider, terminalSessions: api.terminalSessions, vscode, terminal, shown, commands,
     tmuxTerminals: api.tmuxTerminals, tmuxAttachOf: api.tmuxAttachOf };
 }
 
@@ -125,7 +129,6 @@ test('Ctrl+PageDown and Ctrl+PageUp in a terminal follow the order of the Minion
   const install = f.terminal('install', { creationOptions: { hideFromUser: true } });
   f.vscode.window.terminals.push(a, install, b, c, d);
   f.list.order = [c, a, b].map((t) => f.list.track(t)).concat('terminal-gone');
-  f.list.commands();
   const next = f.commands.get('scmDiffStats.terminal.focusNext'), previous = f.commands.get('scmDiffStats.terminal.focusPrevious');
   next();
   assert.equal(f.vscode.window.activeTerminal, c, 'without an active terminal, the first row');
@@ -140,7 +143,6 @@ test('Ctrl+PageDown and Ctrl+PageUp skip a terminal that works or that the user 
   const [a, b, c, d, e] = ['✳ pr-1 a', '◐ pr-2 b', '⏳ pr-3 c', '✳ pr-4 d', '⏰ pr-5 e'].map((n) => f.terminal(n));
   f.vscode.window.terminals.push(a, b, c, d, e);
   f.list.order = [a, b, c, d, e].map((t) => f.list.track(t));
-  f.list.commands();
   const next = f.commands.get('scmDiffStats.terminal.focusNext'), previous = f.commands.get('scmDiffStats.terminal.focusPrevious');
   next(); next(); next();
   assert.deepEqual(f.shown, ['✳ pr-1 a', '✳ pr-4 d', '✳ pr-1 a']);
@@ -152,6 +154,45 @@ test('Ctrl+PageDown and Ctrl+PageUp skip a terminal that works or that the user 
   assert.equal(f.vscode.window.activeTerminal, a, 'without another idle terminal, the active one stays');
 });
 
+test('both cycling keys skip postponed shells, restored sessions and all terminals of a postponed PR', async () => {
+  const f = fixture();
+  const [a, shell, session, pr, b] = ['a', 'bash', '✳ Notes', '✳ pr-7', 'b'].map((name) => f.terminal(name));
+  const other = f.terminal('Codex', { creationOptions: { env: { MINION_HQ_CODEX_PR: '/w/pr-7' } } });
+  f.vscode.window.terminals.push(a, shell, session, pr, b, other);
+  f.provider.store = { get: (key) => key === 'minionHq.postponedTerminals' ? ['session:s1'] : undefined };
+  f.terminalSessions.set(session, { id: 's1', cwd: '/w' });
+  const row = { repoPath: '/w/pr-7', pr: { serial: 7 }, postponed: true };
+  f.provider.data.set(row.repoPath, row);
+  await f.provider.postponeTerminal(f.list.key(shell), true);
+  f.list.order = [a, pr, shell, session, b].map((t) => f.list.key(t)); // other has no row yet
+  const next = f.commands.get('scmDiffStats.terminal.focusNext'), previous = f.commands.get('scmDiffStats.terminal.focusPrevious');
+  f.vscode.window.activeTerminal = shell;
+  next(); previous(); previous(); next();
+  assert.deepEqual(f.shown, ['b', 'a', 'b', 'a'], 'keep the starting position, skip in both directions and wrap');
+  b.name = '◐ busy';
+  next();
+  assert.equal(f.shown.length, 4, 'no other eligible terminal');
+  await f.provider.postponeTerminal(f.list.key(shell), false);
+  next();
+  row.postponed = false;
+  previous();
+  assert.deepEqual(f.shown.slice(4), ['bash', '✳ pr-7'], 'resuming works before the view sends another order');
+});
+
+test('with only postponed rows, neither cycling key selects a terminal but a row click still does', async () => {
+  const f = fixture();
+  const shell = f.terminal('bash');
+  f.vscode.window.terminals.push(shell);
+  f.provider.store = { get: () => undefined };
+  const key = f.list.track(shell);
+  await f.provider.postponeTerminal(key, true);
+  f.commands.get('scmDiffStats.terminal.focusNext')();
+  f.commands.get('scmDiffStats.terminal.focusPrevious')();
+  assert.deepEqual(f.shown, []);
+  await f.provider.onMessage({ type: 'terminal', key });
+  assert.deepEqual(f.shown, ['bash']);
+});
+
 test('Ctrl+PageDown before VS Code reports the last switch continues from the terminal that it showed', () => {
   const f = fixture();
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((n) => f.terminal(n));
@@ -159,7 +200,6 @@ test('Ctrl+PageDown before VS Code reports the last switch continues from the te
   f.list.order = [a, b, c, d].map((t) => f.list.track(t));
   for (const t of [a, b, c, d]) t.show = function () { f.shown.push(this.name); }; // the report comes later
   f.vscode.window.activeTerminal = a;
-  f.list.commands();
   const next = f.commands.get('scmDiffStats.terminal.focusNext');
   next(); next();
   assert.deepEqual(f.shown, ['b', 'c'], 'each key moves one terminal on');

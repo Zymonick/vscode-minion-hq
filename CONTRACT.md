@@ -624,11 +624,13 @@ Minion HQ contributes the default `false` for
 list, and the terminal gets its width; a user or Machine setting overrides it.
 In a terminal of the panel, Ctrl+PageDown and Ctrl+PageUp (Cmd+Shift+] and
 Cmd+Shift+[ on a Mac) run Minion HQ's `Focus Next Terminal` and `Focus Previous
-Terminal`, which replace VS Code's group commands on these keys: they show the
-next or previous idle terminal in the order of the rows, then the terminals
-that the rows do not show yet in opening order, and wrap around. They skip a
-`hideFromUser` terminal. Without an active terminal they start at the first
-or last terminal. Without another idle terminal they change nothing. They
+Terminal`. These commands replace VS Code's group commands. They move to the
+next or previous idle terminal in row order, then through terminals without
+rows in opening order, and wrap around. They skip hidden (`hideFromUser`)
+terminals, postponed terminal rows and all terminals of postponed PRs, even
+when the postponed header is open. From a postponed terminal they start at
+its position. Without an active terminal they start at the first or last
+eligible terminal. Without another eligible terminal they change nothing. They
 act at once on the pane titles of the last read when it ended less than 2
 seconds ago, and read the panes first otherwise. A key that follows within 1
 second, before VS Code reports the terminal that the last key showed,

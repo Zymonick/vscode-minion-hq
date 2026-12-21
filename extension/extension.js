@@ -4345,23 +4345,33 @@ class StatsViewProvider {
     }
   }
 
+  // The rows and cycling keys use the same PR match. A terminal in a PR
+  // follows that row's status, even if its session was postponed on its own.
+  terminalLookup() {
+    const list = this.terminalList;
+    const prs = [...this.data.values(), ...this.landed.values()].filter((r) => r.pr);
+    const postponed = new Set([...((this.store && this.store.get(POSTPONED_TERMINALS_KEY)) || []), ...this.postponedShells]);
+    return (t) => {
+      const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
+      const pin = session ? SESSION_PIN + session.id : null;
+      const match = terminalMatch(t, look, prs);
+      return { key, look, pin, match, postponed: match.row ? match.row.postponed : postponed.has(pin || key) };
+    };
+  }
+
   // The window's terminals in opening order, each with its label and its PR
   // row, if any.
   terminals() {
-    const list = this.terminalList;
-    if (!list) return [];
-    const prs = [...this.data.values(), ...this.landed.values()].filter((r) => r.pr);
+    if (!this.terminalList) return [];
+    const lookup = this.terminalLookup();
     const active = vscode.window.activeTerminal;
-    const postponed = new Set([...((this.store && this.store.get(POSTPONED_TERMINALS_KEY)) || []), ...this.postponedShells]);
     return userTerminals().map((t) => {
-      const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
-      const pin = session ? SESSION_PIN + session.id : null;
+      const { key, look, pin, match, postponed } = lookup(t);
       const codex = !!t.creationOptions?.env?.MINION_HQ_CODEX;
       const claude = !codex && runsClaude(t, look);
-      const match = terminalMatch(t, look, prs);
       terminalTrace?.state(t, match, codex ? 'codex' : claude ? 'claude' : 'other', look.label);
       return { key, name: look.label, repoPath: match.row?.repoPath ?? null, active: t === active, claude, ...(codex ? { codex } : {}),
-        fable: claude && /fable/i.test(terminalModel(t) || ''), pin, ...(postponed.has(pin || key) ? { postponed: true } : {}) };
+        fable: claude && /fable/i.test(terminalModel(t) || ''), pin, ...(postponed ? { postponed: true } : {}) };
     });
   }
 
@@ -4690,13 +4700,14 @@ class TerminalList {
     return this.key(terminal);
   }
 
-  // Ctrl+PageDown and Ctrl+PageUp in a terminal show the next idle terminal
-  // in the order the Minion HQ rows show them, then the others in opening order.
+  // Keep postponed terminals in row order as starting positions only.
+  // Check each candidate, including terminals the view has yet to show.
   // VS Code reports the new active terminal only after a round trip to the
   // window, so a key before that report continues from the terminal that the
   // last key showed.
-  focusNext(step) {
+  focusNext(step, provider) {
     this.withPanes(() => {
+      const lookup = provider.terminalLookup();
       const all = userTerminals();
       const shown = this.order.map((key) => all.find((t) => this.ids.get(t) === key)).filter(Boolean);
       const rows = [...shown, ...all.filter((t) => !shown.includes(t))];
@@ -4707,7 +4718,9 @@ class TerminalList {
       const start = at < 0 ? (step > 0 ? -1 : rows.length) : at;
       for (let i = 1; i <= rows.length; i++) {
         const t = rows[(((start + step * i) % rows.length) + rows.length) % rows.length];
-        if (t === from || !this.idle(t)) continue;
+        if (t === from) continue;
+        const { look, postponed } = lookup(t);
+        if (postponed || BUSY_TITLE.test(look.label)) continue;
         this.switched = { path: [...(unreported ? s.path : [active]), t], at: Date.now() };
         return showTerminal(t, step > 0 ? 'next' : 'previous');
       }
@@ -4800,10 +4813,10 @@ class TerminalList {
     }
   }
 
-  commands() {
+  commands(provider) {
     return [
-      vscode.commands.registerCommand('scmDiffStats.terminal.focusNext', () => this.focusNext(1)),
-      vscode.commands.registerCommand('scmDiffStats.terminal.focusPrevious', () => this.focusNext(-1)),
+      vscode.commands.registerCommand('scmDiffStats.terminal.focusNext', () => this.focusNext(1, provider)),
+      vscode.commands.registerCommand('scmDiffStats.terminal.focusPrevious', () => this.focusNext(-1, provider)),
     ];
   }
 }
@@ -4853,7 +4866,7 @@ function registerTerminals(context, provider) {
   const prompts = provider.prompts = new Prompts(provider);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(PROMPTS_VIEW, prompts));
   prompts.select(vscode.window.activeTerminal);
-  context.subscriptions.push(...terminalList.commands(),
+  context.subscriptions.push(...terminalList.commands(provider),
     vscode.window.onDidOpenTerminal(t => {
       terminalTrace.open(t, 'open');
       provider.pushTerminals();

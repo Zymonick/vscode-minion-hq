@@ -296,8 +296,8 @@ readiness.
 
 Each open PR without a Claude or Codex terminal also has a Codex control.
 Open sessions replace both controls. Opening a row prefers its open agent
-terminal. The Claude commands and the default for a row without a terminal
-stay the same. Continue Next PR with Codex uses the same order and skips
+terminal. The default for a row without a terminal is Claude.
+Continue Next PR with Codex uses the same order and skips
 both types of open session.
 
 The control of the agent that did not work last on the PR is grey; it stays
@@ -409,7 +409,7 @@ changes do not open duplicate terminals:
   `/fork-pr` fork whose attach terminal closed, focuses the window's open
   `claude attach <job id>` terminal of that session, or else opens one in a
   new terminal of the PR.
-- Without a session, `claude` starts in the PR worktree with a briefing
+- Without a session, a click starts `claude` in the PR worktree with a briefing
   prompt: read `docs/PR_N/handoff.md` (else `spec_short.md` and `prompts.md`)
   and the PR's `scripts/ci status`. When the PR is blocked, the status names
   `Agent` as the owner of the blocker and no `ci postland` or `ci audit` job
@@ -662,18 +662,25 @@ and focuses the terminal. Without the `claude` CLI it shows an error and opens
 no terminal. In a terminal, the key runs the command only when
 `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`.
 
-Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR with Claude`
-in any part of the window. It opens [Claude](#claude-per-pr) for the first
-`blocked` or `ready to land` PR with a worktree and no live Claude session
-or Claude terminal in the window. It skips postponed PRs. A Codex terminal
-or session excludes a blocked PR. For a ready PR, the shortcut uses Kylie's
-status even when Codex shows a spinner, as when it waits for another PR
-(Simon, 2026-12-21). The Codex session stays open.
+Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR` in any part of
+the window. It visits `blocked` and `ready to land` PRs with a worktree in
+view order, then [repository order](#repository-order) for rows the view
+has yet to show. Each press starts after the last choice and wraps around.
+It skips postponed PRs and blocked PRs with live agents.
 
-The command follows the order of the view, then
-[repository order](#repository-order) for rows the view has yet to show.
-Each press skips the Claude terminals that earlier presses opened. If no PR
-qualifies, a message says so. In a terminal, the key needs
+On a ready PR, the shortcut focuses its open Codex terminal even if Codex
+shows a spinner or Claude is also open (Simon, 2026-12-21). Otherwise it
+skips PRs with a live Claude session. For other rows it resumes Codex if
+the PR has a live Codex thread or Codex worked on it last. It checks the
+[Codex session registry](#codex-sessions) before a resume. It can reattach
+a pane that predates the PR by the exact PR number at the start of its title.
+An ambiguous match or a missing thread shows an error.
+
+The shortcut opens [Claude](#claude-per-pr) for the remaining PRs. It sends
+no prompt for a ready PR, even when Claude starts for the first time.
+A blocked PR without a session gets the usual Claude briefing.
+
+If no PR qualifies, a message says so. In a terminal, the key needs
 `scmDiffStats.claude.continueNext` in
 `terminal.integrated.commandsToSkipShell`.
 

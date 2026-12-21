@@ -225,10 +225,13 @@ test('Continue Next PR follows row order and skips postponed PRs and open Claude
 
   await f.provider.continueNextPr();
   assert.deepEqual(opened(), [p12], 'pr-14 is wip and pr-9 has a Claude terminal');
-  assert.match(f.created[0].shellArgs[1], /^claude 'PR 12 has no Claude session yet\./);
+  assert.equal(f.created[0].cwd, p12);
+  assert.deepEqual([...f.created[0].shellArgs], ['-ic', 'claude'], 'a ready PR starts no agent turn');
+  assert.deepEqual(f.sent, []);
   f.terminals.push(...f.made);
   await f.provider.continueNextPr();
   assert.deepEqual(opened(), [p12, p11], 'pr-8 is postponed, pr-15 has outdated checks and an agent works in pr-10');
+  assert.match(f.created[1].shellArgs[1], /^claude 'PR 11 has no Claude session yet\./);
   f.terminals.push(f.made[1]);
   await f.provider.continueNextPr();
   assert.deepEqual(opened(), [p12, p11, f.repo], 'a PR row that the view did not post follows in repository order, after landed pr-13');

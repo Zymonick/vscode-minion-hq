@@ -3216,7 +3216,7 @@ async function lookupCodex(serial) {
   return result.thread;
 }
 
-async function openCodex(repo, cwd = KYLIE, source = repo ? 'codex.pr' : 'codex.new.command') {
+async function openCodex(repo, cwd = KYLIE, source = repo ? 'codex.pr' : 'codex.new.command', { resumeOnly = false } = {}) {
   const key = repo ? 'pr-' + repo.pr.serial : 'new-' + crypto.randomBytes(8).toString('hex');
   const existing = codexTerminal(key);
   if (existing) return showTerminal(existing, source);
@@ -3226,6 +3226,21 @@ async function openCodex(repo, cwd = KYLIE, source = repo ? 'codex.pr' : 'codex.
     const codex = codexExecutable();
     if (!codex) throw new Error('Cannot find the Codex CLI');
     const thread = repo && await lookupCodex(repo.pr.serial);
+    if (resumeOnly) {
+      if (!thread) throw new Error(`No recorded Codex thread for ${key}.`);
+      // Closing a terminal leaves its pane alive. A pane created before
+      // the PR does not have the pr-N name that new-session -A reuses.
+      const tmux = await readTmuxState(CODEX_SOCKET);
+      const matches = tmux.sessions.filter(s => /^new-[a-f0-9]{16}$/.test(s.name)
+        && waitTitle(codexPaneTitle(s.title || '')) === key);
+      if (matches.length > 1) throw new Error(`Multiple Codex terminals match ${key}.`);
+      if (matches.length) {
+        const pane = matches[0].name;
+        const terminal = codexTerminal(pane);
+        if (terminal) return showTerminal(terminal, source);
+        return codexPane(pane, cwd, ['attach-session', '-t', '=' + pane], source, 'attach');
+      }
+    }
     const args = thread ? ['resume', thread] : ['-C', cwd];
     if (source === 'codex.finish') {
       args.push('Work in ' + repo.repoPath + '. Read its handoff and check the PR status and owner first. '
@@ -3436,7 +3451,9 @@ async function openClaude(repo, source = 'claude.pr') {
   if (!agentExecutable('claude')) throw new Error('the claude CLI is not on PATH or in ~/.local/bin');
   // A fixed VS Code terminal name hides Claude's live title, whose ◐/◑ prefix
   // marks a working session and ✳ one that is idle or waiting for input.
-  const args = session ? ['--resume', session.id] : [briefingPrompt(repo.pr.serial)];
+  const readyShortcut = repo.pr.status === 'ready-to-land' && source.startsWith('claude.next.');
+  const args = session ? ['--resume', session.id] : [];
+  if (!session && !readyShortcut) args.push(briefingPrompt(repo.pr.serial));
   const terminal = claudeTerminal(session ? session.cwd : repo.repoPath, args,
     { MINION_HQ_CLAUDE_PR: repo.repoPath }, source);
   showTerminal(terminal, source);
@@ -3564,15 +3581,17 @@ function restorableSessions({ sessions, clients }, disconnected) {
 function readTmuxState(socket) {
   const tmux = agentExecutable('tmux');
   if (!tmux) return Promise.resolve(NO_TMUX);
+  const title = socket === CODEX_SOCKET ? '\t#{pane_title}' : '';
   const args = ['-L', socket, 'list-panes', '-a', '-F',
-    'S\t#{session_name}\t#{session_created}\t#{session_attached}\t#{pane_pid}',
+    'S\t#{session_name}\t#{session_created}\t#{session_attached}\t#{pane_pid}' + title,
     ';', 'list-clients', '-F', 'C\t#{session_name}\t#{client_pid}\t#{client_tty}'];
   return new Promise((resolve) => cp.execFile(tmux, args, { env: process.env, timeout: 3000 }, (err, stdout) => {
     const state = { sessions: [], clients: [] };
     for (const line of err ? [] : stdout.split('\n')) {
       const [kind, name, ...f] = line.split('\t');
       if (kind === 'S' && !state.sessions.some((s) => s.name === name)) {
-        state.sessions.push({ name, created: +f[0], attached: +f[1], pid: +f[2] });
+        state.sessions.push({ name, created: +f[0], attached: +f[1], pid: +f[2],
+          ...(title ? { title: f.slice(3).join('\t') } : {}) });
       } else if (kind === 'C') state.clients.push({ name, pid: +f[0], tty: f[1] });
     }
     resolve(state);
@@ -4133,6 +4152,7 @@ class StatsViewProvider {
     this.fileStats = new Map();
     this.agents = {};
     this.rowOrder = []; // the paths of the PR rows in the order the view shows them
+    this.lastContinuedPr = null;
     this.testing = []; // the PRs whose CI operation runs, as numbers
     this.queue = null; // what the Queue section shows
     this.queueCache = {};
@@ -4395,21 +4415,38 @@ class StatsViewProvider {
     }
   }
 
-  // A ready PR can still have a Codex turn that waits for another PR.
-  // Ctrl+Shift+J opens Claude there once, even while Codex shows a spinner.
-  continueNextPr(agent = 'claude', arg) {
+  // A ready Codex terminal stays eligible even when it waits for another PR.
+  // Advance past the last choice so repeated presses reach the other rows.
+  continueNextPr(agent = 'auto', arg) {
     const terminals = this.terminals();
-    for (const repoPath of new Set([...this.rowOrder, ...this.repos])) {
+    const paths = [...new Set([...this.rowOrder, ...this.repos])];
+    const start = agent === 'auto' ? paths.indexOf(this.lastContinuedPr) + 1 : 0;
+    for (const repoPath of [...paths.slice(start), ...paths.slice(0, start)]) {
       const repo = this.data.get(repoPath);
       const status = repo?.pr?.status;
       if (repo?.postponed || !['blocked', 'ready-to-land'].includes(status)) continue;
-      const allowCodex = agent === 'claude' && status === 'ready-to-land';
-      if (terminals.some(t => t.repoPath === repoPath && (t.claude || (t.codex && !allowCodex)))) continue;
-      if (this.agents[repoPath]?.some(a => !allowCodex || a.kind !== 'codex')) continue;
+      const own = terminals.filter(t => t.repoPath === repoPath && (t.claude || t.codex));
+      const agents = this.agents[repoPath] || [];
+      const ready = agent === 'auto' && status === 'ready-to-land';
+      const codex = ready && own.find(t => t.codex);
+      if (!codex && own.length) continue;
+      if (!codex && agents.some(a => !ready || a.kind !== 'codex')) continue;
       if (agent === 'codex') return openCodex(repo, KYLIE, 'codex.next');
+      this.lastContinuedPr = repoPath;
+      // A terminal opened before its PR keeps its new-* key.
+      if (codex) return this.showTerminalByKey(codex.key, commandSource('codex.next', arg));
+      if (agents.some(a => a.kind === 'codex') || repo.pr.lastAgent?.kind === 'codex') {
+        return openCodex(repo, KYLIE, commandSource('codex.next', arg), { resumeOnly: true });
+      }
       return this.claudeControl(repo, commandSource('claude.next', arg));
     }
     vscode.window.showInformationMessage('Minion HQ: no blocked or ready-to-land PR is available.');
+  }
+
+  showTerminalByKey(key, source) {
+    if (!this.terminalList || !key) return;
+    const terminal = userTerminals().find(t => !t.exitStatus && this.terminalList.ids.get(t) === key);
+    if (terminal) return showTerminal(terminal, source);
   }
 
   async finishCodex() {
@@ -4545,9 +4582,7 @@ class StatsViewProvider {
       const files = await commitFilesOf(m.repoPath, m.hash);
       if (this.view) this.view.webview.postMessage({ type: 'commitFiles', repoPath: m.repoPath, hash: m.hash, files });
     } else if (m.type === 'terminal') {
-      const list = this.terminalList;
-      const terminal = list && vscode.window.terminals.find((t) => list.ids.get(t) === m.key);
-      if (terminal) showTerminal(terminal, 'row');
+      this.showTerminalByKey(m.key, 'row');
     } else if (m.type === 'order') {
       if (this.terminalList && Array.isArray(m.keys)) this.terminalList.order = m.keys.filter((k) => typeof k === 'string');
       if (Array.isArray(m.paths)) this.rowOrder = m.paths;
@@ -5014,7 +5049,7 @@ function registerTerminals(context, provider) {
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.minion', () => openCodex(null, '/home/azrael/vscode-minion-hq', 'codex.minion')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.business', () => openCodex(null, '/home/azrael/business-operations', 'codex.business')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.continueNext', arg =>
-    provider.continueNextPr('claude', arg)));
+    provider.continueNextPr('auto', arg)));
   return prompts;
 }
 

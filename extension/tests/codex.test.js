@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8
 const id = '00000000-1111-2222-3333-444444444444';
 const repo = { pr: { serial: 7 }, repoPath: '/home/azrael/kylie-worktrees/pr-7' };
 
-function fixture(result, panes = () => '') {
+function fixture(result, panes = () => '', sessions = '') {
   const calls = [], errors = [], terminals = [];
   const window = {
     createOutputChannel: () => ({ appendLine() {} }),
@@ -22,7 +22,7 @@ function fixture(result, panes = () => '') {
   };
   const cp = { execFile: (file, args, opts, done) => {
     calls.push([file, ...args]);
-    if (args.includes('list-clients')) return done(null,
+    if (args.includes('list-clients')) return done(null, sessions ||
       'S\tpr-7\t10\t0\t17\nS\tpr-8\t11\t1\t18\nC\tpr-8\t' + process.pid + '\t/dev/pts/1\nS\tunrelated\t12\t0\t19\n');
     if (args.includes('list-panes')) return done(null, panes());
     done(null, JSON.stringify(result), '');
@@ -56,6 +56,32 @@ test('new thread receives the worktree and handoff, conflicting ownership refuse
     await bad.openCodex(repo);
     assert.equal(bad.terminals.length, 0);
     assert.equal(bad.errors.length, 1);
+  }
+});
+
+test('Continue Next PR reattaches a detached Codex pane that predates its PR', async () => {
+  const f = fixture({ thread: id }, undefined,
+    'S\tnew-0000000000000001\t10\t0\t13\tpr-70 other\n' +
+    'S\tnew-0000000000000002\t11\t0\t14\t⠸ pr-7 tools [ready to land] | kylie\n');
+  const provider = new f.StatsViewProvider();
+  provider.repos = [repo.repoPath];
+  provider.data.set(repo.repoPath, { ...repo, pr: { serial: 7, status: 'ready-to-land', lastAgent: { kind: 'codex' } } });
+  await provider.continueNextPr();
+  assert.equal(f.terminals.length, 1);
+  const options = f.terminals[0].creationOptions;
+  assert.equal(options.env.MINION_HQ_CODEX, 'new-0000000000000002');
+  assert.deepEqual([...options.shellArgs.slice(-3)], ['attach-session', '-t', '=new-0000000000000002']);
+});
+
+test('a missing or conflicting Codex owner never starts a new task through Continue Next PR', async () => {
+  for (const result of [{ thread: null }, { error: 'Another session owns this PR' }]) {
+    const f = fixture(result);
+    const provider = new f.StatsViewProvider();
+    provider.repos = [repo.repoPath];
+    provider.data.set(repo.repoPath, { ...repo, pr: { serial: 7, status: 'ready-to-land', lastAgent: { kind: 'codex' } } });
+    await provider.continueNextPr();
+    assert.equal(f.terminals.length, 0);
+    assert.equal(f.errors.length, 1);
   }
 });
 

@@ -1362,9 +1362,7 @@ function getHtml(nonce) {
   .behind { color: var(--vscode-gitDecoration-deletedResourceForeground); }
   .behind-n { margin-left: 7px; flex: none; font-size: .85em; font-weight: 600; }
   .empty { padding: 8px; opacity: .6; }
-  .agent { color: var(--vscode-charts-yellow, #d7ba7d); margin-left: 8px; font-size: .85em;
-           animation: agentpulse 2s ease-in-out infinite; }
-  @keyframes agentpulse { 50% { opacity: .4; } }
+  .agent { color: var(--vscode-charts-yellow, #d7ba7d); margin-left: 8px; font-size: .85em; }
   .codex { border: 0; padding: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; margin-left: 5px; flex: none; }
   .claude { color: var(--vscode-charts-orange, #d18616); margin-left: 8px; flex: none; opacity: .75; }
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
@@ -1800,7 +1798,7 @@ function render() {
       for (const a of ag) byKind[a.kind] = (byKind[a.kind] || 0) + 1;
       const label = Object.entries(byKind).map(([k, n]) => (n > 1 ? k + ' ×' + n : k)).join(', ');
       // Only Codex threads report when they wait for a prompt.
-      agentHtml = '<span class="agent" title="agent session(s) working in this worktree: '
+      agentHtml = '<span class="agent" title="live agent session(s) of this row: '
         + esc(ag.map(a => a.kind + (a.name ? ' “' + a.name + '”' : '') + ' (pid ' + a.pid + ')' + (a.waiting ? ' waits for a prompt' : '')).join(', '))
         + '">' + (ag.every((a) => a.waiting) ? '${CODEX_IDLE} ' : '● ') + esc(label) + '</span>';
     }
@@ -2124,24 +2122,32 @@ vscode.postMessage({ type: 'ready' });
 </html>`;
 }
 
-// Which repo is a claude session actually working in? The IDE spawns every
-// session at the workspace root, so the process cwd says "master" even when
-// the session spends all its time in a pr-N worktree. But the session's
-// transcript (~/.claude/sessions/<pid>.json → sessionId →
-// ~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl) records every tool
-// call, so the repo root dominating its tail is where the work happens.
+// The repo a live Claude session works in, and its name. A process without
+// its own session record (~/.claude/sessions/<pid>.json) holds no session,
+// such as a `claude attach` client, the daemon of background sessions or its
+// hosts. A session whose name Kylie's renamer began with `pr-N` works in that
+// PR, also in the background; a PR without a row shows it nowhere. Any other
+// session works where a repo root dominates its transcript's tail, else in its
+// process folder: the IDE starts every session at the workspace root.
+function claudeSession(c, repoPaths) {
+  const home = process.env.HOME || '';
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'sessions', c.pid + '.json'))); } catch { return null; }
+  // pid-reuse guard: the record must describe this very process
+  if (!meta.sessionId || !meta.cwd || (meta.procStart && String(meta.procStart) !== String(c.start))) return null;
+  const name = meta.name || '';
+  if (PR_TITLE.test(name)) return { repo: prRepo(name, repoPaths), name };
+  return { repo: transcriptRepo(home, meta, repoPaths) || cwdRepo(c.cwd, repoPaths), name };
+}
+
+// The transcript (~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl) records
+// every tool call, so the repo root dominating its tail is where the work happens.
 const TRANSCRIPT_TAIL = 256 * 1024;
-function claudeSessionRepo(c, repoPaths) {
+function transcriptRepo(home, meta, repoPaths) {
+  let tail;
   try {
-    const home = process.env.HOME || '';
-    const meta = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'sessions', c.pid + '.json')));
-    if (!meta.sessionId || !meta.cwd) return null;
-    // pid-reuse guard: the record must describe this very process
-    if (meta.procStart && String(meta.procStart) !== String(c.start)) return null;
     const proj = String(meta.cwd).replace(/[^a-zA-Z0-9]/g, '-');
-    const file = path.join(home, '.claude', 'projects', proj, meta.sessionId + '.jsonl');
-    const fd = fs.openSync(file, 'r');
-    let tail;
+    const fd = fs.openSync(path.join(home, '.claude', 'projects', proj, meta.sessionId + '.jsonl'), 'r');
     try {
       const size = fs.fstatSync(fd).size;
       const n = Math.min(size, TRANSCRIPT_TAIL);
@@ -2149,29 +2155,39 @@ function claudeSessionRepo(c, repoPaths) {
       fs.readSync(fd, buf, 0, n, size - n);
       tail = buf.toString('utf8');
     } finally { fs.closeSync(fd); }
-    // mentions of each known repo root, boundary-checked so a root never
-    // counts on a longer path (…/kylie on …/kylie-worktrees, pr-2 on pr-23);
-    // the per-entry "cwd" field is bookkeeping, not work — subtract it
-    const counts = [];
-    for (const rp of repoPaths) {
-      let n = 0;
-      for (let i = tail.indexOf(rp); i !== -1; i = tail.indexOf(rp, i + rp.length)) {
-        const ch = tail[i + rp.length];
-        if (ch === undefined || !/[A-Za-z0-9_.-]/.test(ch)) n++;
-      }
-      const cwdField = '"cwd":"' + rp + '"';
-      for (let i = tail.indexOf(cwdField); i !== -1; i = tail.indexOf(cwdField, i + cwdField.length)) n--;
-      if (n > 0) counts.push({ rp, n });
-    }
-    counts.sort((a, b) => b.n - a.n);
-    // a clear winner only: enough mentions, and dominant over the runner-up
-    // (a session that merely lists all worktrees names them all about equally)
-    const top = counts[0];
-    const repo = top && top.n >= 5 && (!counts[1] || top.n >= 2 * counts[1].n) ? top.rp : null;
-    return { repo, name: meta.name || '' };
   } catch {
-    return null; // no session record or transcript — fall back to process cwd
+    return null;
   }
+  // mentions of each known repo root, boundary-checked so a root never
+  // counts on a longer path (…/kylie on …/kylie-worktrees, pr-2 on pr-23);
+  // the per-entry "cwd" field is bookkeeping, not work — subtract it
+  const counts = [];
+  for (const rp of repoPaths) {
+    let n = 0;
+    for (let i = tail.indexOf(rp); i !== -1; i = tail.indexOf(rp, i + rp.length)) {
+      const ch = tail[i + rp.length];
+      if (ch === undefined || !/[A-Za-z0-9_.-]/.test(ch)) n++;
+    }
+    const cwdField = '"cwd":"' + rp + '"';
+    for (let i = tail.indexOf(cwdField); i !== -1; i = tail.indexOf(cwdField, i + cwdField.length)) n--;
+    if (n > 0) counts.push({ rp, n });
+  }
+  counts.sort((a, b) => b.n - a.n);
+  // a clear winner only: enough mentions, and dominant over the runner-up
+  // (a session that merely lists all worktrees names them all about equally)
+  const top = counts[0];
+  return top && top.n >= 5 && (!counts[1] || top.n >= 2 * counts[1].n) ? top.rp : null;
+}
+
+function cwdRepo(cwd, repoPaths) {
+  return repoPaths.find((rp) => cwd === rp || cwd.startsWith(rp + path.sep)) || null;
+}
+
+// The row of the worktree `pr-N` whose number a session title begins with.
+const PR_TITLE = /^pr-(\d+)(?!\d)/;
+function prRepo(title, repoPaths) {
+  const pr = PR_TITLE.exec(title)?.[1];
+  return (pr && repoPaths.find((rp) => path.basename(rp) === 'pr-' + pr && path.dirname(rp) === path.dirname(CI_DIR))) || null;
 }
 
 // A process's parent and starttime; the starttime matches a Claude session record's procStart.
@@ -2214,7 +2230,8 @@ function agentProcesses(waits, startup) {
     const exe = path.basename(cmd[0]);
     if (startup && exe === 'node' && cmd.includes('--type=ptyHost')) startup.hosts.set(+pid, cmd);
     let kind = null;
-    if (exe === 'claude' || cmd[0].includes('native-binary/claude')) kind = 'claude';
+    // A background session renames its process, such as to `claude bg-spare`.
+    if (/^claude(?: |$)/.test(exe) || cmd[0].includes('native-binary/claude')) kind = 'claude';
     else if (exe === 'codex') kind = 'codex';
     else {
       if (waits && exe === 'python3') {
@@ -2229,27 +2246,23 @@ function agentProcesses(waits, startup) {
   return candidates;
 }
 
-function scanAgents(repoPaths, candidates = agentProcesses(), logs = codexLogs(candidates)) {
-  // agent processes (claude/codex) attributed to the repo they work in
+// `panes` are the tmux panes that terminalList read: a Codex terminal's pane
+// title is its session name, after a spinner or mark.
+function scanAgents(repoPaths, candidates = agentProcesses(), logs = codexLogs(candidates), panes = new Map()) {
+  // the live agent sessions (claude/codex) by the repo they work in
   const map = {};
-  // one session = one badge: drop children whose parent is itself an agent process
+  // one Codex session = one badge: drop children whose parent is itself an agent process
   const agentPids = new Set(candidates.map((c) => c.pid));
   // An app server without a loaded thread, such as the helper that a Codex
   // review leaves behind after its Claude session ends, does not work.
   const loaded = new Set(logs.values());
+  const titles = new Map([...panes.values()].map((p) => [p.pid, p.title.replace(/^[^\x00-\x7f]+\s*/u, '')]));
   for (const c of candidates) {
-    if (agentPids.has(c.ppid) || (c.server && !loaded.has(c.pid))) continue;
-    let repo = null, name = '';
-    if (c.kind === 'claude') {
-      const s = claudeSessionRepo(c, repoPaths);
-      if (s) { repo = s.repo; name = s.name; }
-    }
-    if (!repo) {
-      for (const rp of repoPaths) {
-        if (c.cwd === rp || c.cwd.startsWith(rp + path.sep)) { repo = rp; break; }
-      }
-    }
-    if (repo) (map[repo] = map[repo] || []).push({ pid: c.pid, kind: c.kind, name });
+    const title = titles.get(c.pid) || '';
+    const s = c.kind === 'claude' ? claudeSession(c, repoPaths)
+      : agentPids.has(c.ppid) || (c.server && !loaded.has(c.pid)) ? null
+        : { repo: PR_TITLE.test(title) ? prRepo(title, repoPaths) : cwdRepo(c.cwd, repoPaths), name: title };
+    if (s && s.repo) (map[s.repo] = map[s.repo] || []).push({ pid: c.pid, kind: c.kind, name: s.name });
   }
   // A Codex thread of a PR names its worktree, whatever folder Codex runs in.
   for (const [repo, threads] of Object.entries(codexThreads(logs, repoPaths))) {
@@ -2287,8 +2300,7 @@ function codexThreads(logs, repoPaths, titles = path.join(CI_DIR, 'session-title
   for (const [file, pid] of logs) {
     let title;
     try { title = fs.readFileSync(path.join(titles, CODEX_LOG.exec(file)[1]), 'utf8').trim(); } catch { continue; }
-    const pr = /^pr-(\d+)(?!\d)/.exec(title)?.[1];
-    const repo = pr && repoPaths.find((rp) => path.basename(rp) === 'pr-' + pr && path.dirname(rp) === path.dirname(CI_DIR));
+    const repo = prRepo(title, repoPaths);
     if (repo) (map[repo] = map[repo] || []).push({ pid, kind: 'codex', name: title, waiting: !codexWorking(file) });
   }
   for (const file of codexTurns.keys()) if (!logs.has(file)) codexTurns.delete(file);
@@ -4143,7 +4155,7 @@ class StatsViewProvider {
         this.refreshPending = false;
         const repos = this.repos;
         const current = () => repos === this.repos;
-        this.agents = scanAgents(repos);
+        this.agents = scanAgents(repos, undefined, undefined, this.terminalList?.panes);
         const lastAgents = scanLastAgents(repos);
         const testing = scanTestingSerials(
           repos.filter((r) => /^pr-\d+$/.test(path.basename(r))));
@@ -5163,7 +5175,7 @@ function activate(context) {
   scanProcesses(startup);
   const agentPoll = setInterval(() => {
     const { procs, logs } = scanProcesses();
-    const a = scanAgents(provider.repos, procs, logs);
+    const a = scanAgents(provider.repos, procs, logs, provider.terminalList?.panes);
     if (JSON.stringify(a) !== JSON.stringify(provider.agents)) {
       provider.agents = a;
       provider.push();

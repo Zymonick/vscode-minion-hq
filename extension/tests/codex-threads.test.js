@@ -80,3 +80,54 @@ test('an app server without a loaded thread is no agent at work', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('each Claude session marks the PR that its name begins with, also in the background', () => {
+  const KYLIE = '/home/azrael/kylie';
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-sessions-'));
+  const sessions = path.join(home, '.claude', 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  const record = (pid, name) => fs.writeFileSync(path.join(sessions, pid + '.json'),
+    JSON.stringify({ pid, sessionId: 'session-' + pid, cwd: KYLIE, procStart: '7', name }));
+  const claude = (pid, ppid, start = '7') => ({ pid, ppid, kind: 'claude', cwd: KYLIE, start, server: false });
+  const saved = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    record(999990011, 'pr-1696 goodsin [wip] page layout');
+    record(999990012, 'pr-16960 tools [wip] other');
+    record(999990013, 'pr-1795 goodsin [landed] gone');
+    record(999990014, 'Blinking session icons');
+    record(999990017, 'pr-1696 an earlier process with this pid');
+    const scan = api.scanAgents([KYLIE, PR, OTHER], [
+      claude(999990010, 1), // the daemon of background sessions has no record
+      claude(999990015, 999990010), // nor its pty host
+      claude(999990012, 999990015), // the background session itself
+      claude(999990016, 1), // nor the `claude attach` client of that session
+      claude(999990011, 1),
+      claude(999990013, 1),
+      claude(999990014, 1),
+      claude(999990017, 1, '8'),
+    ]);
+    assert.deepEqual(plain(scan), {
+      [PR]: [{ pid: 999990011, kind: 'claude', name: 'pr-1696 goodsin [wip] page layout' }],
+      [OTHER]: [{ pid: 999990012, kind: 'claude', name: 'pr-16960 tools [wip] other' }],
+      [KYLIE]: [{ pid: 999990014, kind: 'claude', name: 'Blinking session icons' }],
+    }, 'a PR without a row shows its session nowhere');
+  } finally {
+    process.env.HOME = saved;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a Codex terminal marks the PR that its pane title names', () => {
+  const KYLIE = '/home/azrael/kylie';
+  const tui = (pid) => ({ pid, ppid: 1, kind: 'codex', cwd: KYLIE, server: false });
+  const panes = new Map([
+    ['-L minion-codex\n%1', { pid: 999990021, title: '⠋ pr-1696 tools [wip] fix | kylie' }],
+    ['-L minion-codex\n=new-1', { pid: 999990021, title: '⠋ pr-1696 tools [wip] fix | kylie' }],
+    ['-L minion-codex\n%2', { pid: 999990022, title: 'Check PR-1696 landing | kylie' }],
+  ]);
+  assert.deepEqual(plain(api.scanAgents([KYLIE, PR], [tui(999990021), tui(999990022)], new Map(), panes)), {
+    [PR]: [{ pid: 999990021, kind: 'codex', name: 'pr-1696 tools [wip] fix | kylie' }],
+    [KYLIE]: [{ pid: 999990022, kind: 'codex', name: 'Check PR-1696 landing | kylie' }],
+  });
+});

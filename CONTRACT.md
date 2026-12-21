@@ -703,12 +703,24 @@ terminal. The `Minion HQ` output channel logs each opened and closed session.
 
 ## Agents at work
 
-A PR row shows `●` and the kind of each agent at work in its worktree, such
-as `● claude` or `● codex ×2`; its tooltip names each session and process. An
-agent works in a worktree when its process runs in the worktree folder, or
-when the last 256 KB of its Claude transcript name that worktree most. A Codex
-app server without a loaded thread does not work, such as the helper that a
-Codex review leaves behind after its Claude session ends (Simon, 2026-12-17).
+A PR row shows `●` and the kind of each live agent session of the PR, such
+as `● claude` or `● codex ×2`; its tooltip names each session and process.
+The mark does not pulse (Simon, 2026-12-21). Each session marks only its PR:
+
+- A Claude session is a process with its own session record whose start time
+  matches. A `claude attach` client, the daemon of background sessions and
+  its hosts have none, so they mark no row.
+- A Claude session whose name Kylie's renamer began with `pr-N` marks the row
+  of the worktree `pr-N`, also as a background session. When that PR has no
+  row, the session marks none.
+- A Codex terminal whose tmux pane title, after its spinner or mark, begins
+  with `pr-N` marks the row of `pr-N`.
+- Another session marks the worktree that the last 256 KB of its Claude
+  transcript name most, else the worktree of its process folder; the
+  integration checkout counts as the row `kylie`.
+
+A Codex app server without a loaded thread does not work, such as the helper
+that a Codex review leaves behind after its Claude session ends (Simon, 2026-12-17).
 
 A Codex thread marks its PR also when Codex runs in another folder, such as
 `/home/azrael/kylie` (Simon, 2026-12-14). Codex keeps the log of each loaded

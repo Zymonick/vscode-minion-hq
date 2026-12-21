@@ -151,18 +151,20 @@ function view() {
     module: { exports: {} }, process, Buffer,
     require: (name) => (name === 'vscode' ? { window: { createOutputChannel: () => ({}) } } : require(name)),
   });
-  const root = { innerHTML: '' }, posted = [];
-  let receive, click, saved = 0;
+  const root = { innerHTML: '' }, posted = [], on = {};
+  let receive, saved = 0;
   vm.runInNewContext(getHtml('N').match(/<script nonce="N">([^]*)<\/script>/)[1], {
     acquireVsCodeApi: () => ({ getState: () => ({}), setState: () => { saved++; }, postMessage: (m) => posted.push(m) }),
-    document: { getElementById: () => root, addEventListener: (type, handler) => { if (type === 'click') click = handler; } },
+    document: { getElementById: () => root, addEventListener: (type, handler) => { on[type] = handler; },
+      body: { classList: { add() {}, remove() {} } }, querySelectorAll: () => [] },
     window: { addEventListener: (type, handler) => { if (type === 'message') receive = handler; } },
   });
-  return { root, posted, send: (data) => receive({ data }), click, saved: () => saved };
+  return { root, posted, send: (data) => receive({ data }), click: (ev) => on.click(ev), on, saved: () => saved };
 }
 
-const names = (html) => [...html.matchAll(/<span class="name">((?:<span class="pfx">pr-<\/span>)?[^<]*)<\/span>/g)]
-  .map((m) => m[1].replace(/<[^>]*>/g, ''));
+// The names of the shown rows; the postponed drop zone shows only during a drag.
+const names = (html) => [...html.replace(/<div class="drop drop-new">.*?<\/div><\/div>/, '')
+  .matchAll(/<span class="name">((?:<span class="pfx">pr-<\/span>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
 const row = (name, extra) => ({ repoPath: '/w/' + name, name, branch: name, totals: { add: 0, del: 0 },
   staged: [], unstaged: [], untracked: [], commits: [], pr: name === 'kylie' ? null : { serial: +name.slice(3), status: 'wip' }, ...extra });
 
@@ -236,4 +238,76 @@ test('the title button keeps the PR order in the global state and sends it with 
   await h.provider.sortByPr(false);
   assert.equal(h.sent.at(-1).byPr, false);
   assert.deepEqual(plain(contexts), [['setContext', 'scmDiffStats.byPr', true], ['setContext', 'scmDiffStats.byPr', false]]);
+});
+
+test('a terminal without a PR row postpones and resumes; a Claude session stays postponed in the global state while the record holds it and loses its pin', async () => {
+  const h = host();
+  h.provider.terminalList = { track: (t) => t.key, look: (t) => ({ label: t.label }) };
+  h.record(['s1', 's2']);
+  Object.assign(h.session('s1'), { key: '1', label: '✳ Ideas' });
+  h.vscode.window.terminals.push({ key: '2', label: 'bash local' });
+  const flags = () => plain(h.sent.at(-1).terminals).map((t) => [t.key, !!t.postponed]);
+  await h.provider.onMessage({ type: 'pin', key: 'session:s1' });
+  await h.provider.onMessage({ type: 'postpone', key: '1', on: true });
+  await h.provider.onMessage({ type: 'postpone', key: '2', on: true });
+  await h.provider.onMessage({ type: 'postpone', key: 'gone', on: true });
+  assert.deepEqual(flags(), [['1', true], ['2', true]]);
+  assert.deepEqual(h.stored['minionHq.postponedTerminals'], ['session:s1'], 'a plain shell stays postponed only while it is open');
+  assert.deepEqual(h.pins(), {}, 'a postponed session loses its pin');
+  await h.provider.onMessage({ type: 'postpone', key: '2', on: false });
+  assert.deepEqual(flags(), [['1', true], ['2', false]]);
+  h.record(['s2']); // the session s1 ended
+  Object.assign(h.session('s2'), { key: '3', label: '✳ Mail' });
+  await h.provider.onMessage({ type: 'postpone', key: '3', on: true });
+  assert.deepEqual(h.stored['minionHq.postponedTerminals'], ['session:s2']);
+  await h.provider.onMessage({ type: 'postpone', key: '3', on: false });
+  assert.deepEqual(h.stored['minionHq.postponedTerminals'], []);
+});
+
+test('a terminal row drags to the postponed rows and back, and the rows wait for the end of the drag', () => {
+  const v = view();
+  const bash = { key: '1', name: 'bash local', repoPath: null, pin: null };
+  const ideas = { key: '2', name: '✳ Ideas', repoPath: null, pin: 'session:s1' };
+  const repos = [row('kylie'), row('pr-3')];
+  const zone = { classList: { add() {}, remove() {} } };
+  const target = (drag, drop) => ({ closest: (selector) => (selector === '[data-drag]' ? drag && { dataset: { drag } }
+    : selector === '.drop' ? drop : null) });
+  const event = (t) => ({ target: t, prevented: false, preventDefault() { this.prevented = true; }, dataTransfer: { setData() {} } });
+  v.send({ type: 'data', terminals: [bash, ideas], pins: {}, repos });
+  assert.deepEqual(names(v.root.innerHTML), ['terminals (2)', 'bash local', '✳ Ideas', 'kylie', 'pr-3']);
+  assert.match(v.root.innerHTML, /<div class="row " draggable="true" data-drag="2" style="--depth:1" data-act="x\|2">/);
+  assert.match(v.root.innerHTML, /<div class="drop drop-new"><div class="row grp" style="--depth:0" data-act=""><span class="twist"><\/span><span class="name">postponed<\/span>/,
+    'without postponed rows, a drag shows an empty postponed header');
+
+  v.on.dragstart(event(target('2')));
+  const shown = v.root.innerHTML;
+  v.send({ type: 'data', terminals: [bash], pins: {}, repos });
+  assert.equal(v.root.innerHTML, shown, 'the rows stay in place while the drag runs');
+  const outside = event(target(null, null));
+  v.on.dragover(outside);
+  assert.equal(outside.prevented, false, 'a terminal row that is not postponed drops only on the postponed rows');
+  const over = event(target(null, zone));
+  v.on.dragover(over);
+  assert.equal(over.prevented, true);
+  v.on.drop(event(target(null, zone)));
+  assert.deepEqual(plain(v.posted.at(-1)), { type: 'postpone', key: '2', on: true });
+  v.on.dragend();
+  assert.deepEqual(names(v.root.innerHTML), ['terminals (1)', 'bash local', 'kylie', 'pr-3']);
+
+  v.send({ type: 'data', terminals: [bash, { ...ideas, postponed: true }], pins: { 'session:s1': 100 }, repos });
+  assert.deepEqual(names(v.root.innerHTML), ['terminals (1)', 'bash local', 'kylie', 'no group (1)', 'pr-3', 'postponed (1)']);
+  assert.match(v.root.innerHTML, /<div class="drop"><div class="row grp" style="--depth:0" data-act="t\|p\|~postponed\|1">/);
+  assert.doesNotMatch(v.root.innerHTML, /drop-new/);
+  v.click({ target: { closest: (selector) => (selector === '.row' ? { dataset: { act: 't|p|~postponed|1' } } : null) } });
+  assert.deepEqual(names(v.root.innerHTML), ['terminals (1)', 'bash local', 'kylie', 'no group (1)', 'pr-3', 'postponed (1)', '✳ Ideas']);
+  assert.doesNotMatch(v.root.innerHTML, /data-pin="session:s1"/, 'a postponed terminal row has no pin control');
+  assert.deepEqual(plain(v.posted.filter((m) => m.type === 'order')).at(-1).keys, ['1', '2']);
+
+  v.on.dragstart(event(target('2')));
+  const inside = event(target(null, zone));
+  v.on.dragover(inside);
+  assert.equal(inside.prevented, false, 'a postponed terminal row drops only outside the postponed rows');
+  v.on.drop(event(target(null, null)));
+  assert.deepEqual(plain(v.posted.at(-1)), { type: 'postpone', key: '2', on: false });
+  v.on.dragend();
 });

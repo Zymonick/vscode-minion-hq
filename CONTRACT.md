@@ -42,11 +42,20 @@ does the next PR row that the terminal joins.
 A PR that `ci postpone` marks with `.ci/pr-N.postponed` leaves its group and
 follows last, after `no group`, under one `postponed` header with its row
 count. That header starts collapsed until the user opens it.
+The user drags a terminal row without a PR row onto the `postponed` header or
+its rows to postpone it, and a postponed terminal row onto any other row to
+resume it (Simon, 2026-12-21). While such a drag runs, the rows do not change,
+and without a `postponed` header an empty one shows in its place as the drop
+target. A postponed terminal row follows the postponed PRs under that header,
+in opening order, without a pin control; a pinned session loses its pin. A
+Claude session stays postponed while the host's record of Claude sessions
+holds it, also across a window restart, in the extension's global state on
+this machine; a plain shell stays postponed while it is open.
 A PR whose squash commit is on `master` leaves its group and follows last,
 after `postponed`, under one open `landed` header with its row count.
 A click on a header collapses or opens its rows. Collapse All and Expand All
 leave the headers as they are. Without any group, pinned, postponed or landed
-PR, no header appears.
+row, no header appears.
 A title button switches the rows between their groups and their PR order.
 Sorted by PR, the rows that a group header would hold follow Kylie without a
 header, in the order above; the pinned, postponed and landed headers stay.
@@ -546,7 +555,8 @@ replaces the PR row's Claude control. A terminal runs Claude when the Claude
 control opened it, when it shows a claude tmux session, or when its label
 starts with `Claude` or with Claude's title glyph: `✳`, `◐`–`◓` or a Braille
 spinner. Other terminals come first after the pinned rows, in opening order, under a
-collapsible `terminals (N)` group, each in a row with its label. A click on a
+collapsible `terminals (N)` group, each in a row with its label, unless they
+are pinned or postponed (see [Repository order](#repository-order)). A click on a
 mark or a terminal row shows the terminal and gives it focus. The active
 terminal's mark has an outline, and its PR row or terminal row is highlighted.
 A terminal is idle unless its label starts with `◐`–`◓`, a Braille spinner,

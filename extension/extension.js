@@ -1379,6 +1379,9 @@ function getHtml(nonce) {
   .term:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
   .term.term-on { opacity: 1; outline: 1px solid var(--vscode-focusBorder); }
   .row.term-on { background: var(--vscode-list-inactiveSelectionBackground); }
+  .drop-new { display: none; }
+  body.dragging .drop-new { display: block; }
+  .drop.drop-on { background: var(--vscode-list-dropBackground); outline: 1px dashed var(--vscode-focusBorder); outline-offset: -1px; }
   .prst, .pr-origin, .pr-custom-label, .pr-conflicts { margin-left: 7px; font-size: .85em; font-weight: 600; cursor: default; }  .pr-origin, .pr-custom-label { color: var(--vscode-descriptionForeground); }
   .pr-conflicts { color: var(--vscode-editorWarning-foreground, #cca700); }
   .prst-landed { color: var(--vscode-charts-blue, #75beff); }
@@ -1433,6 +1436,8 @@ let byPr = false; // rows follow their PR number in place of their group
 let queue = null; // the Queue section: { head, items }
 let sentOrder = null;
 let shownHtml = null;
+let dragged = null; // the terminal whose row the user drags
+let pendingHtml = null; // the rows that wait for the end of the drag
 const commitFiles = {};
 const pendingCommitFiles = new Set();
 const state = vscode.getState() || { collapsed: {} };
@@ -1599,7 +1604,9 @@ function vendorCell(name) {
 function row(depth, opts) {
   const twist = opts.twist === undefined ? '<span class="twist"></span>'
     : '<span class="twist">' + (opts.twist ? '▸' : '▾') + '</span>';
-  return '<div class="row ' + (opts.hdr ? 'hdr' : opts.grp ? 'grp' : '') + (opts.cls ? ' ' + opts.cls : '') + '" style="--depth:' + depth + '" data-act="' + esc(opts.act || '') + '">'
+  return '<div class="row ' + (opts.hdr ? 'hdr' : opts.grp ? 'grp' : '') + (opts.cls ? ' ' + opts.cls : '') + '"'
+    + (opts.drag ? ' draggable="true" data-drag="' + esc(opts.drag) + '"' : '')
+    + ' style="--depth:' + depth + '" data-act="' + esc(opts.act || '') + '">'
     + twist
     + '<span class="name">' + opts.name + '</span>'
     + (opts.tag || '')
@@ -1646,7 +1653,8 @@ function groupedFiles(depth, repoPath, list, files, fileHtml) {
 // Once any row has a group, rows sit under one header per group in name order.
 // Pinned PRs lead under their own header, the newest pin first; Kylie follows
 // without a header; rows without a group follow under "no group".
-// Postponed PRs follow under one header that starts collapsed, landed PRs last.
+// Postponed PRs and terminals follow under one header that starts collapsed,
+// landed PRs last.
 // Sorted by PR, the other rows follow Kylie without a header in PR order.
 const PINNED = '~pinned';
 const POSTPONED = '~postponed';
@@ -1654,7 +1662,7 @@ const LANDED = '~landed';
 const HEADER_NAMES = { [PINNED]: 'pinned', [POSTPONED]: 'postponed', [LANDED]: 'landed' };
 const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
 function groupKey(r) {
-  if (r.term) return PINNED;
+  if (r.term) return r.term.postponed ? POSTPONED : PINNED;
   if (r.name.toLowerCase() === 'kylie') return null;
   return r.pr && pins[r.repoPath] ? PINNED : isLanded(r) ? LANDED : r.postponed ? POSTPONED : byPr ? null : r.group || '';
 }
@@ -1669,6 +1677,10 @@ function groupRank(r) {
 // a change replaces the rows: a new element under the pointer between
 // mousedown and mouseup loses the click.
 function show(root, h) {
+  if (dragged) {
+    pendingHtml = h;
+    return;
+  }
   if (h === shownHtml) return;
   shownHtml = h;
   root.innerHTML = h;
@@ -1710,16 +1722,23 @@ function render() {
   const rowPaths = new Set(rows.map((r) => r.repoPath));
   // Terminals without a PR row follow the pinned rows under their own header;
   // a pinned Claude session among them is a row of the pinned PRs, its pin key
-  // in place of a path.
-  const pinnedTerms = [], loose = [];
-  for (const t of terminals) if (!t.repoPath || !rowPaths.has(t.repoPath)) (pins[t.pin] ? pinnedTerms : loose).push(t);
-  const all = [...rows, ...pinnedTerms.map((t) => ({ term: t, repoPath: t.pin }))];
-  const grouped = all.some((r) => (r.group && !byPr) || r.postponed || isLanded(r) || pinTime(r));
+  // in place of a path, and a postponed terminal a row of the postponed PRs.
+  const pinnedTerms = [], loose = [], postponedTerms = [];
+  for (const t of terminals) if (!t.repoPath || !rowPaths.has(t.repoPath)) (t.postponed ? postponedTerms : pins[t.pin] ? pinnedTerms : loose).push(t);
+  const all = [...rows, ...[...pinnedTerms, ...postponedTerms].map((t) => ({ term: t, repoPath: t.pin }))];
+  const grouped = all.some((r) => (r.group && !byPr) || r.postponed || r.term || isLanded(r) || pinTime(r));
   const shown = grouped ? [...all].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : all;
   const pinned = shown.filter((r) => pinTime(r));
   let h = '';
-  const termRow = (t) => row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '',
-    btns: t.pin ? pinControl(t.pin, !!pins[t.pin]) : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
+  const termRow = (t) => row(1, { name: esc(t.name), tag: t.fable ? FABLE_MARK : '', drag: t.key,
+    btns: t.pin && !t.postponed ? pinControl(t.pin, !!pins[t.pin]) : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
+  // A drop in the postponed rows postpones a terminal row. Without them, a drag
+  // shows an empty postponed header in their place.
+  let zone = !(loose.length || pinnedTerms.length);
+  const dropZone = () => {
+    zone = true;
+    return '<div class="drop drop-new">' + row(0, { grp: true, name: 'postponed' }) + '</div>';
+  };
   let looseHtml = '';
   if (loose.length) {
     const tc = isCollapsed('p|~terminals', false);
@@ -1744,6 +1763,12 @@ function render() {
     }
     const shut = key === POSTPONED ? 1 : 0;
     if (key !== null && key !== header) {
+      if (header === POSTPONED) h += '</div>';
+      if (key === LANDED && !zone) h += dropZone();
+      if (key === POSTPONED) {
+        zone = true;
+        h += '<div class="drop">';
+      }
       header = key;
       const members = shown.filter((o) => groupKey(o) === key).length;
       h += row(0, { grp: true, twist: isCollapsed('p|' + key, !!shut),
@@ -1882,7 +1907,9 @@ function render() {
       }
     }
   }
+  if (header === POSTPONED) h += '</div>';
   h += looseHtml; // every row is pinned
+  if (!zone) h += dropZone();
   show(root, h + queueHtml());
 }
 
@@ -1998,6 +2025,39 @@ document.addEventListener('click', (ev) => {
     const [repoPath, hash, ...p] = rest.split('|');
     vscode.postMessage({ type: 'open', mode: 'commit', repoPath, hash, path: p.join('|') });
   }
+});
+
+// A terminal row drags to the postponed rows, which postpones it, or from them
+// to another row, which resumes it. The rows stay in place while the drag runs.
+document.addEventListener('dragstart', (ev) => {
+  const el = ev.target.closest('[data-drag]');
+  if (!el) return;
+  dragged = terminals.find((t) => t.key === el.dataset.drag) || null;
+  ev.dataTransfer.effectAllowed = 'move';
+  ev.dataTransfer.setData('text/plain', el.dataset.drag);
+  document.body.classList.add('dragging');
+});
+document.addEventListener('dragover', (ev) => {
+  if (!dragged) return;
+  const drop = ev.target.closest('.drop');
+  for (const el of document.querySelectorAll('.drop-on')) if (el !== drop) el.classList.remove('drop-on');
+  if (!drop === !dragged.postponed) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = 'move';
+  if (drop) drop.classList.add('drop-on');
+});
+document.addEventListener('drop', (ev) => {
+  if (!dragged) return;
+  ev.preventDefault();
+  const on = !!ev.target.closest('.drop');
+  if (on !== !!dragged.postponed) vscode.postMessage({ type: 'postpone', key: dragged.key, on });
+});
+document.addEventListener('dragend', () => {
+  dragged = null;
+  document.body.classList.remove('dragging');
+  for (const el of document.querySelectorAll('.drop-on')) el.classList.remove('drop-on');
+  if (pendingHtml !== null) show(document.getElementById('root'), pendingHtml);
+  pendingHtml = null;
 });
 
 window.addEventListener('message', (ev) => {
@@ -3894,6 +3954,7 @@ function compareRepoPaths(a, b) {
 const PINS_KEY = 'minionHq.pins';
 const BY_PR_KEY = 'minionHq.byPr'; // the rows follow their PR number in place of their group
 const SESSION_PIN = 'session:'; // a Claude session's pin key, before its id
+const POSTPONED_TERMINALS_KEY = 'minionHq.postponedTerminals'; // the pin keys of the postponed Claude sessions without a PR row
 const pinnedSession = (key) => key.startsWith(SESSION_PIN) && key.slice(SESSION_PIN.length);
 
 class StatsViewProvider {
@@ -3914,6 +3975,7 @@ class StatsViewProvider {
     this.store = null; // the extension's global state, which keeps the pins
     this.terminalsSent = null;
     this.terminalRows = new Map(); // the PR row of each terminal at the last push, by terminal key
+    this.postponedShells = new Set(); // the keys of the postponed terminals without a Claude session
     this.terminalTimer = null;
     this.refreshPromise = null;
     this.refreshPending = false;
@@ -4133,6 +4195,26 @@ class StatsViewProvider {
     return true;
   }
 
+  // A drop on the postponed rows postpones a terminal without a PR row, and a
+  // drop on another row resumes it. A Claude session stays postponed while the
+  // record holds it, also across a window restart, and loses its pin; a plain
+  // shell stays postponed while it is open.
+  async postponeTerminal(key, on) {
+    const t = this.terminals().find((o) => o.key === key);
+    if (!t || !this.store) return;
+    if (!t.pin) {
+      if (on) this.postponedShells.add(key);
+      else this.postponedShells.delete(key);
+    } else {
+      const recorded = new Set((readRestoreRecord() || []).map((s) => SESSION_PIN + s.id));
+      const kept = (this.store.get(POSTPONED_TERMINALS_KEY) || []).filter((k) => k !== t.pin && recorded.has(k));
+      await this.store.update(POSTPONED_TERMINALS_KEY, on ? [...kept, t.pin] : kept);
+      const pins = { ...(this.store.get(PINS_KEY) || {}) };
+      if (on && delete pins[t.pin]) await this.store.update(PINS_KEY, pins);
+    }
+    this.push();
+  }
+
   // What the Claude control of a PR row does; a failure shows an error.
   async claudeControl(repo, source) {
     try {
@@ -4211,14 +4293,16 @@ class StatsViewProvider {
     if (!list) return [];
     const prs = [...this.data.values(), ...this.landed.values()].filter((r) => r.pr);
     const active = vscode.window.activeTerminal;
+    const postponed = new Set([...((this.store && this.store.get(POSTPONED_TERMINALS_KEY)) || []), ...this.postponedShells]);
     return userTerminals().map((t) => {
       const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
+      const pin = session ? SESSION_PIN + session.id : null;
       const codex = !!t.creationOptions?.env?.MINION_HQ_CODEX;
       const claude = !codex && runsClaude(t, look);
       const match = terminalMatch(t, look, prs);
       terminalTrace?.state(t, match, codex ? 'codex' : claude ? 'claude' : 'other', look.label);
       return { key, name: look.label, repoPath: match.row?.repoPath ?? null, active: t === active, claude, ...(codex ? { codex } : {}),
-        fable: claude && /fable/i.test(terminalModel(t) || ''), pin: session ? SESSION_PIN + session.id : null };
+        fable: claude && /fable/i.test(terminalModel(t) || ''), pin, ...(postponed.has(pin || key) ? { postponed: true } : {}) };
     });
   }
 
@@ -4290,6 +4374,8 @@ class StatsViewProvider {
       if (repo && repo.pr && !repo.landed) await this.claudeControl(repo);
     } else if (m.type === 'pin') {
       await this.togglePin(m.key);
+    } else if (m.type === 'postpone') {
+      await this.postponeTerminal(m.key, !!m.on);
     } else if (m.type === 'case') {
       const repo = this.row(m.repoPath);
       if (!repo || !repo.pr || !repo.pr.caseNumber) return;

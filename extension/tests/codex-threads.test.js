@@ -86,14 +86,19 @@ test('each Claude session marks the PR that its name begins with, also in the ba
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-sessions-'));
   const sessions = path.join(home, '.claude', 'sessions');
   fs.mkdirSync(sessions, { recursive: true });
-  const record = (pid, name) => fs.writeFileSync(path.join(sessions, pid + '.json'),
-    JSON.stringify({ pid, sessionId: 'session-' + pid, cwd: KYLIE, procStart: '7', name }));
+  const record = (pid, name, status = 'busy') => fs.writeFileSync(path.join(sessions, pid + '.json'),
+    JSON.stringify({ pid, sessionId: 'session-' + pid, cwd: KYLIE, procStart: '7', name, status }));
   const claude = (pid, ppid, start = '7') => ({ pid, ppid, kind: 'claude', cwd: KYLIE, start, server: false });
   const saved = process.env.HOME;
   process.env.HOME = home;
   try {
     record(999990011, 'pr-1696 goodsin [wip] page layout');
-    record(999990012, 'pr-16960 tools [wip] other');
+    record(999990012, 'pr-16960 tools [wip] other', 'idle');
+    // The last reply of the background session came from a Fable model.
+    const project = path.join(home, '.claude', 'projects', KYLIE.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, 'session-999990012.jsonl'),
+      JSON.stringify({ type: 'assistant', message: { model: 'claude-fable-5-2' } }) + '\n');
     record(999990013, 'pr-1795 goodsin [landed] gone');
     record(999990014, 'Blinking session icons');
     record(999990017, 'pr-1696 an earlier process with this pid');
@@ -109,9 +114,9 @@ test('each Claude session marks the PR that its name begins with, also in the ba
     ]);
     assert.deepEqual(plain(scan), {
       [PR]: [{ pid: 999990011, kind: 'claude', name: 'pr-1696 goodsin [wip] page layout' }],
-      [OTHER]: [{ pid: 999990012, kind: 'claude', name: 'pr-16960 tools [wip] other' }],
+      [OTHER]: [{ pid: 999990012, kind: 'claude', name: 'pr-16960 tools [wip] other', idle: true, fable: true }],
       [KYLIE]: [{ pid: 999990014, kind: 'claude', name: 'Blinking session icons' }],
-    }, 'a PR without a row shows its session nowhere');
+    }, 'a PR without a row shows its session nowhere; a session tells when it waits for a prompt and when it runs on Fable');
   } finally {
     process.env.HOME = saved;
     fs.rmSync(home, { recursive: true, force: true });

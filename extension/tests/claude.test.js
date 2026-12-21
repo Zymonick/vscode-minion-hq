@@ -122,7 +122,7 @@ test('every PR row carries one Claude control, and clicking it asks the host wit
   assert.doesNotMatch(root.innerHTML, /<button\b|<input\b/);
 
   posted.length = 0;
-  const target = { closest: (selector) => selector === '.claude' ? { dataset: { claude: quoted } } : { dataset: { act: 't|r|' + quoted + '|0' } } };
+  const target = { closest: (selector) => selector === '[data-claude]' ? { dataset: { claude: quoted } } : { dataset: { act: 't|r|' + quoted + '|0' } } };
   click({ target });
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ type: 'claude', repoPath: quoted }]);
   assert.equal(saved, 0, 'the Claude control must not collapse or expand its row');

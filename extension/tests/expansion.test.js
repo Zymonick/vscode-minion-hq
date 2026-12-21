@@ -248,13 +248,13 @@ test('a narrow row truncates markers before the worktree label and keeps names, 
     }
     return Number(value);
   };
-  for (const cls of ['.hdr .name', '.behind-n', '.claude', '.case', '.pin', '.cx', '.st', '.add', '.del']) {
+  for (const cls of ['.hdr .name', '.behind-n', '.marks', '.mark', '.acts', '.claude', '.case', '.pin', '.cx', '.st', '.add', '.del']) {
     assert.equal(shrink(cls), 0, cls);
   }
   for (const label of ['.dim', '.pr-origin', '.pr-custom-label']) {
-    for (const marker of ['.pr-conflicts', '.agent']) assert.ok(shrink(label) >= 1e6 * shrink(marker), label + ' ' + marker);
+    assert.ok(shrink(label) >= 1e6 * shrink('.pr-conflicts'), label);
   }
-  for (const marker of ['.pr-conflicts', '.agent']) assert.ok(shrink(marker) >= 1e6 * shrink('.prst'), marker);
+  assert.ok(shrink('.pr-conflicts') >= 1e6 * shrink('.prst'));
   assert.ok(shrink('.dim') >= 1e6 * shrink('.name'));
   assert.ok(shrink('.prst') >= 1e6 * shrink('.hdr .dim'));
   // Flexbox shrinks items whose factors sum below 1 only by that fraction of the overflow.

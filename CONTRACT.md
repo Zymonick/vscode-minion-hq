@@ -20,8 +20,9 @@ and indent one level, with everything they open.
 A PR row carries a pin control, as a chat in WhatsApp can be pinned; this
 includes a landed row, and excludes a postponed PR. So does the row of a
 terminal without a PR row while it shows a Claude session (see Terminals in
-rows); the pin belongs to the session's id. The control is dim on an
-unpinned row and bright on a pinned row. A
+rows); the pin belongs to the session's id. The control of an unpinned row
+shows only while the mouse is on the row, and a pinned row always shows it
+(Simon, 2026-12-21). A
 click pins or unpins the row and never toggles it. Any number of rows can be
 pinned. Pins are kept in the extension's
 global state on this machine. A pinned PR leaves its group, also the `landed`
@@ -295,7 +296,9 @@ readiness.
 ## Codex sessions
 
 Each open PR without a Claude or Codex terminal also has a Codex control.
-Open sessions replace both controls. Opening a row prefers its open agent
+Open sessions replace both controls. The Claude and the Codex control show
+while the mouse is on the row, and a kind with a mark on the row has no
+control: its mark opens the session (Simon, 2026-12-21; see Agents at work). Opening a row prefers its open agent
 terminal. The default for a row without a terminal is Claude.
 Continue Next PR with Codex uses the same order and skips
 both types of open session.
@@ -557,11 +560,14 @@ that row's Claude control opened it, when its label starts with the
 PR number, such as `✳ pr-7 …` or `Claude pr-7`, or when its folder is in the
 PR worktree, also after `ci land` deleted it. The shells `bash local` and
 `bash prd` never belong to a PR row, also with Claude in them or in a PR
-worktree. A PR row shows a mark for each of its terminals before the Claude
-control: the first symbol of the label, such as `✳` or `◐`, or `›_`; the
-tooltip holds the label. When the last reply of a terminal's Claude session
-came from a Fable model, a small purple book follows its mark and its label
-in a terminal row, and its mark's tooltip ends with `· Fable`. The agent scan
+worktree. A PR row shows a mark for each of its terminals after its label;
+the tooltip holds the terminal's label. A terminal that runs Claude or Codex
+has the mark of its agent (see Agents at work): the label tells whether it
+works, waits for a prompt or holds a wait. Another terminal has the first
+symbol of its label, or `›_`. The row of an agent terminal starts with the
+same mark, and the mark replaces the glyph at the start of the label. When
+the last reply of a terminal's Claude session came from a Fable model, its
+mark is purple and the mark's tooltip ends with `· Fable`. The agent scan
 finds the session of each terminal; the model comes from the last reply in
 the session's transcript, so a `/model` choice shows with the next reply.
 While a terminal of the PR runs Claude, its mark
@@ -593,9 +599,11 @@ restores, or a pane that the terminal's own process attaches with
 `tmux attach-session` on any socket, read from its `/proc` command line.
 Minion HQ uses `MINION_HQ_CODEX` to find the exact session on the
 `minion-codex` socket, also for a new terminal that runs `tmux new-session -A`.
-The row keeps the terminal name until the pane supplies a title. It shows
-the Codex spinner at work and one `◆` before the title at idle. A Codex
-title that starts with `✳` or `◆` shows only one `◆`. Claude keeps `✳`.
+The row keeps the terminal name until the pane supplies a title. Its label
+has the Codex spinner at work and one `◆` before the title at idle. A Codex
+title that starts with `✳` or `◆` has only one `◆`. Claude keeps `✳`. A
+Codex title ends with ` | ` and the name of its folder; the label leaves
+this end out (Simon, 2026-12-21).
 
 On terminal rows and PR rows, a clock shows the target PR or the minutes
 left, rounded up. A narrow PR row shortens `PR 1752` to `1752` and `7 min`
@@ -715,9 +723,26 @@ terminal. The `Minion HQ` output channel logs each opened and closed session.
 
 ## Agents at work
 
-A PR row shows `●` and the kind of each live agent session of the PR, such
-as `● claude` or `● codex ×2`; its tooltip names each session and process.
-The mark does not pulse (Simon, 2026-12-21). Each session marks only its PR:
+A PR row shows one mark for each live agent session of the PR, after its
+label (Simon, 2026-12-21). The mark is a star for Claude and a diamond for
+Codex, and purple when the last reply of the Claude session came from a Fable
+model. A yellow frame shows that the agent works. A pale mark shows that it
+waits for a prompt. A clock shows a wait for a PR or a time. No mark pulses,
+no word names the kind, and no row gives a count of sessions; the number of
+marks is the number of agents. A narrow row keeps its marks.
+
+A terminal of this window is the mark of its session; a click shows the
+terminal (see Terminals in rows). A scanned session without a terminal in
+this window has its own mark, such as a background session, an automatic job
+or a Codex review: its tooltip names the session and its process, and a click
+is the Claude or the Codex click of the PR. A Claude terminal stands for the
+scanned session of its session process. A terminal without such a process,
+such as a Codex terminal or a `claude attach` terminal, stands for one
+scanned session of its kind. A Claude session waits for a prompt when its
+session record has the status `idle`. The row `kylie` shows no mark: the
+terminal rows show its sessions.
+
+Each session marks only its PR:
 
 - A Claude session is a process with its own session record whose start time
   matches. A `claude attach` client, the daemon of background sessions and
@@ -740,8 +765,7 @@ thread open, and the log's file name ends with the thread id. When Kylie's
 `.ci/session-titles/<thread id>` begins with `pr-N`, the thread belongs to the
 row of the worktree `pr-N` and replaces a Codex process in that worktree. The
 thread works while the last turn event of its log is `task_started`; after
-`task_complete` or `turn_aborted` it waits for a prompt. When all agents on a
-row are idle Codex threads, the row shows `◆` in place of `●`. Each scan
+`task_complete` or `turn_aborted` it waits for a prompt. Each scan
 reads only the lines that a log got since the last scan.
 
 ## Queue
@@ -804,7 +828,8 @@ commands that named `ci land` when `/land` opened a PowerShell window:
 
 A PR row carries a purple briefcase control, also in a narrow view, when
 `.ci/pr-N.case`, which `ci case` records, holds a Case number that matches
-`^[1-9][0-9]{0,6}$`. Its tooltip names the Case. Read the file within the
+`^[1-9][0-9]{0,6}$`. It shows while the mouse is on the row (Simon, 2026-12-21).
+Its tooltip names the Case. Read the file within the
 existing repository scan. Clicking the control opens
 `https://kylie.duett-boutiques.ch/case/N` with `vscode.env.openExternal`, so
 the browser of the machine that runs the VS Code window shows it. The click

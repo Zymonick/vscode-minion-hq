@@ -1327,7 +1327,7 @@ function getHtml(nonce) {
   .row:hover { background: var(--vscode-list-hoverBackground); }
   .twist { width: 16px; flex: none; text-align: center; opacity: .8; font-size: .8em; }
   /* A narrow row gives way in order: origin, custom labels and file folders,
-     then conflicts and agents, then the status or a file name, then the branch
+     then conflicts, then the status or a file name, then the branch
      or CI label of a worktree. Header names, ↓N, controls and numbers keep
      their width. Each tier's flex-shrink dwarfs the next, so it empties first.
      The last tier keeps the factor 1: flexbox shrinks items whose factors sum
@@ -1335,9 +1335,9 @@ function getHtml(nonce) {
   .name { overflow: hidden; text-overflow: ellipsis; flex-shrink: 1e6; }
   .hdr .name { font-weight: 600; flex: none; max-width: 50%; }
   .grp .name { font-size: .85em; text-transform: uppercase; letter-spacing: .04em; opacity: .8; }
-  .dim, .pr-origin, .pr-custom-label, .pr-conflicts, .agent, .prst { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dim, .pr-origin, .pr-custom-label, .pr-conflicts, .prst { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .dim, .pr-origin, .pr-custom-label { flex-shrink: 1e18; }
-  .pr-conflicts, .agent { flex-shrink: 1e12; }
+  .pr-conflicts { flex-shrink: 1e12; }
   .prst { flex-shrink: 1e6; }
   .hdr .dim { flex-shrink: 1; }
   .short { display: none; }
@@ -1362,7 +1362,6 @@ function getHtml(nonce) {
   .behind { color: var(--vscode-gitDecoration-deletedResourceForeground); }
   .behind-n { margin-left: 7px; flex: none; font-size: .85em; font-weight: 600; }
   .empty { padding: 8px; opacity: .6; }
-  .agent { color: var(--vscode-charts-yellow, #d7ba7d); margin-left: 8px; font-size: .85em; }
   .codex { border: 0; padding: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; margin-left: 5px; flex: none; }
   .claude { color: var(--vscode-charts-orange, #d18616); margin-left: 8px; flex: none; opacity: .75; }
   .case { color: var(--vscode-charts-purple, #b180d7); margin-left: 8px; display: inline-flex; align-items: center; flex: none; opacity: .75; }
@@ -1375,9 +1374,30 @@ function getHtml(nonce) {
   /* Keep the clock and the number columns. The wait text gives way last. */
   .hdr:has(.wait) .dim { flex-shrink: 1e4; }
   .term:has(.wait) { display: inline-flex; align-items: center; flex-shrink: 1; min-width: 1.4em; }
+  .marks:has(.wait), .mark:has(.wait) { flex-shrink: 1; min-width: 1.4em; }
   .wait { margin-left: 3px; font-size: .9em; overflow: hidden; text-overflow: ellipsis; }
-  .fable { color: var(--vscode-charts-purple, #b180d7); flex: none; margin-left: 4px; vertical-align: -1px; }
-  .term .fable { margin-left: 1px; }
+  .marks { display: inline-flex; align-items: center; flex: none; margin-left: 8px; min-width: 0; }
+  .marks > * { margin-left: 0; }
+  .marks > * + * { margin-left: 3px; }
+  .mark { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box;
+          min-width: 16px; height: 16px; border-radius: 4px; }
+  .acts { display: none; align-items: center; flex: none; }
+  /* The start controls, the Case and the pin of an unpinned row show under the mouse. */
+  .row:hover .acts { display: inline-flex; }
+  /* One mark for each agent session of a row: a star for Claude and a
+     diamond for Codex, purple on Fable. A yellow frame shows work, a pale
+     mark a wait for a prompt and a clock a wait for a PR or a time. */
+  .name .mark { margin-right: 5px; vertical-align: -3px; }
+  .mark-claude { color: var(--vscode-charts-orange, #d18616); }
+  .mark-codex { color: var(--vscode-textLink-foreground); }
+  .mark-fable { color: var(--vscode-charts-purple, #b180d7); }
+  .mark-idle { opacity: .55; }
+  .mark-work { background: color-mix(in srgb, var(--vscode-charts-yellow, #d7ba7d) 28%, transparent);
+               box-shadow: inset 0 0 0 1px var(--vscode-charts-yellow, #d7ba7d); }
+  .mark-wait { color: var(--vscode-descriptionForeground); }
+  .marks .mark:hover { opacity: 1; background-color: var(--vscode-toolbar-hoverBackground); }
+  .mark.term-on { opacity: 1; outline: 1px solid var(--vscode-focusBorder); }
+  .wait-for { opacity: .7; }
   .term:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
   .term.term-on { opacity: 1; outline: 1px solid var(--vscode-focusBorder); }
   .row.term-on { background: var(--vscode-list-inactiveSelectionBackground); }
@@ -1407,10 +1427,10 @@ function getHtml(nonce) {
     .short { display: inline; }
     .pr-conflicts { flex-shrink: 1e3; }
     .dim, .prst, .pr-origin, .pr-custom-label, .pr-conflicts, .behind-n { margin-left: 3px; }
-    .claude, .agent { margin-left: 4px; }
+    .claude, .marks { margin-left: 4px; }
     .hdr:has(.wait) .pr-conflicts { flex-shrink: 1e5; }
-    .term:has(.wait), .term:has(.wait) ~ .case, .term:has(.wait) ~ .pin { margin-left: 2px; }
-    .term:has(.wait) { padding: 0; font-size: .85em; }
+    .marks:has(.wait), .marks:has(.wait) ~ .acts .case, .marks:has(.wait) ~ .acts .pin, .marks:has(.wait) ~ .pin { margin-left: 2px; }
+    .term:has(.wait), .mark:has(.wait) { padding: 0; font-size: .85em; }
     .wait { margin-left: 1px; }
     .spacer { min-width: 4px; }
   }
@@ -1755,8 +1775,9 @@ function render() {
   const shown = grouped ? [...all].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : all;
   const pinned = shown.filter((r) => pinTime(r));
   let h = '';
-  const termRow = (t) => row(1, { name: esc(terminalName(t)), tag: t.fable ? FABLE_MARK : '', drag: t.key,
-    btns: t.pin && !t.postponed ? pinControl(t.pin, !!pins[t.pin]) : '', act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
+  const termRow = (t) => row(1, { name: termLabel(t), drag: t.key,
+    btns: !t.pin || t.postponed ? '' : pins[t.pin] ? pinControl(t.pin, true) : '<span class="acts">' + pinControl(t.pin, false) + '</span>',
+    act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
   // A drop in the postponed rows postpones a terminal row. Without them, a drag
   // shows an empty postponed header in their place.
   let zone = !(loose.length || pinnedTerms.length);
@@ -1810,32 +1831,30 @@ function render() {
     const rd = r.pr ? 1 : 0; // a PR row starts collapsed until it is toggled
     const rc = isCollapsed(rid, rd === 1);
     const t = r.totals;
-    const ag = agents[r.repoPath] || [];
-    let agentHtml = '';
-    if (ag.length) {
-      const byKind = {};
-      for (const a of ag) byKind[a.kind] = (byKind[a.kind] || 0) + 1;
-      const label = Object.entries(byKind).map(([k, n]) => (n > 1 ? k + ' ×' + n : k)).join(', ');
-      // Only Codex threads report when they wait for a prompt.
-      agentHtml = '<span class="agent" title="live agent session(s) of this row: '
-        + esc(ag.map(a => a.kind + (a.name ? ' “' + a.name + '”' : '') + ' (pid ' + a.pid + ')' + (a.waiting ? ' waits for a prompt' : '')).join(', '))
-        + '">' + (ag.every((a) => a.waiting) ? '${CODEX_IDLE} ' : '● ') + esc(label) + '</span>';
-    }
-    // A PR's terminals show their live mark; a click shows the terminal.
+    // One mark for each agent session of the PR; a click shows its terminal.
+    // Another terminal of the PR keeps the first symbol of its label.
     const own = terminals.filter((t) => t.repoPath === r.repoPath);
-    const termHtml = own.map((t) => '<span class="term' + (t.active ? ' term-on' : '') + '" data-term="' + esc(t.key)
-      + '" title="' + esc(terminalName(t) + (t.fable ? ' · Fable' : '')) + '">' + terminalMark(t) + (t.fable ? FABLE_MARK : '') + '</span>').join('');
-    // Each PR opens its Claude session in a VS Code terminal; while a Claude
-    // terminal of the PR is open, its mark replaces the Claude control.
+    const termHtml = own.map((t) => {
+      const attrs = ' data-term="' + esc(t.key) + '"', title = terminalName(t) + (t.fable ? ' · Fable' : '');
+      return t.claude || t.codex ? agentMark(t, termState(t), attrs, title, t.wait ? waitText(t.wait) : '')
+        : '<span class="term' + (t.active ? ' term-on' : '') + '"' + attrs + ' title="' + esc(title) + '">' + terminalMark(t) + '</span>';
+    }).join('');
+    // A session without a terminal in this window opens with the click of its kind.
+    const away = r.pr ? awaySessions(agents[r.repoPath] || [], own) : [];
+    const awayHtml = away.map((a) => agentMark({ codex: a.kind === 'codex', fable: a.fable }, a.waiting || a.idle ? 'idle' : 'work',
+      ' data-' + a.kind + '="' + esc(r.repoPath) + '"', (a.kind === 'codex' ? 'Codex' : 'Claude') + (a.name ? ' “' + a.name + '”' : '')
+        + ' (pid ' + a.pid + ')' + (a.fable ? ' · Fable' : '') + ': no terminal in this window; a click opens it')).join('');
+    // Each PR opens its Claude session in a VS Code terminal. A kind with a mark
+    // on the row has no start control: the mark opens its session.
     // The control of the agent that did not work last on the PR is grey (Simon, 2026-12-14).
     const last = r.pr && r.pr.lastAgent;
     const lastNote = last ? '. ' + (last.kind === 'codex' ? 'Codex' : 'Claude') + ' worked last on this PR, '
       + new Date(last.at).toLocaleString('de-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const other = (kind) => (last && last.kind !== kind ? ' other-agent' : '');
-    const codexHtml = r.pr && !r.landed && !isLandedStatus(r.pr.status) && !own.some(t => t.codex || t.claude)
+    const codexHtml = r.pr && !r.landed && !isLandedStatus(r.pr.status) && !own.some(t => t.codex || t.claude) && !away.some((a) => a.kind === 'codex')
       ? '<span class="codex' + other('codex') + '" role="button" tabindex="0" data-codex="' + esc(r.repoPath) + '" title="' + esc('Open Codex for this PR' + lastNote)
       + '" aria-label="Open Codex for this PR">&gt;_</span>' : '';
-    const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude || t.codex) ? '<span class="claude' + other('claude') + '" data-claude="' + esc(r.repoPath) + '" title="'
+    const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude || t.codex) && !away.some((a) => a.kind === 'claude') ? '<span class="claude' + other('claude') + '" data-claude="' + esc(r.repoPath) + '" title="'
       + esc('Claude: open the terminal for ' + r.name + ': show its session without a prompt, or start one' + lastNote) + '">✻</span>' : '';
     // A PR that ci case linked to a Kylie Case opens the Case in the browser.
     const caseNumber = r.pr && r.pr.caseNumber;
@@ -1845,7 +1864,10 @@ function render() {
       + '<rect x="1.5" y="4.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '<path d="M5.5 4.5v-1.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13" fill="none" stroke="currentColor" stroke-width="1.3"/>'
       + '</svg></span>' : '';
-    const pinHtml = r.pr && !r.postponed ? pinControl(r.repoPath, !!pinTime(r)) : '';
+    const pinned = !!pinTime(r);
+    const pinHtml = r.pr && !r.postponed ? pinControl(r.repoPath, pinned) : '';
+    // Under the mouse: the start controls, the Case and the pin of an unpinned row.
+    const acts = claudeHtml + codexHtml + caseHtml + (pinned ? '' : pinHtml);
     // A PR worktree's branch only ever repeats its folder name, so the row shows
     // the CI label instead — the same text the sessions working here are titled
     // with, collapsed or not. Everything else keeps naming its branch.
@@ -1863,7 +1885,8 @@ function render() {
     }
     const prName = r.pr && /^pr-\\d+$/.test(r.name) ? PR_PREFIX + esc(r.name.slice(3)) : esc(r.name);
     h += row(d, { hdr: true, twist: rc, name: prName, tag: behindHtml + prTag(r.pr, r.ci, r.repoPath, waiting), dim: repoDim,
-      btns: termHtml + claudeHtml + codexHtml + caseHtml + agentHtml + pinHtml, cols: repoCols, act: 't|' + rid + '|' + rd,
+      btns: (termHtml || awayHtml ? '<span class="marks">' + termHtml + awayHtml + '</span>' : '')
+        + (acts ? '<span class="acts">' + acts + '</span>' : '') + (pinned ? pinHtml : ''), cols: repoCols, act: 't|' + rid + '|' + rd,
       cls: own.some((t) => t.active) ? 'term-on' : '' });
     if (rc) continue;
 
@@ -1974,22 +1997,57 @@ function openSession(repoPath) {
   else if (!r.landed) vscode.postMessage({ type: 'claude', repoPath });
 }
 
-// The leading mark of a terminal name, such as Claude's ✳ or ◐, or a prompt.
-// A terminal whose Claude session runs on Fable carries a small purple book.
-const FABLE_MARK = '<svg class="fable" width="10" height="10" viewBox="0 0 16 16" role="img" aria-label="Fable"><title>Fable</title>'
-  + '<path d="M8 3.5C6.4 2.3 4 2 1.5 2.5v10C4 12 6.4 12.3 8 13.5c1.6-1.2 4-1.5 6.5-1v-10C12 2 9.6 2.3 8 3.5zM8 3.5v10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+// One mark for each agent session: a star for Claude and a diamond for Codex,
+// purple when the last reply of the Claude session came from a Fable model. A
+// yellow frame shows work, a pale mark a wait for a prompt and a clock a wait
+// for a PR or a time.
+const MARK_SHAPES = {
+  claude: '<svg width="11" height="11" viewBox="0 0 16 16" role="img" aria-label="Claude"><path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  codex: '<svg width="10" height="10" viewBox="0 0 16 16" role="img" aria-label="Codex"><path d="M8 1 15 8 8 15 1 8z" fill="currentColor"/></svg>',
+  wait: '<svg width="12" height="12" viewBox="0 0 16 16" role="img" aria-label="Wait"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/>'
+    + '<path d="M8 4.5V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+};
+function agentMark({ codex, fable, active }, state, attrs, title, waitHtml = '') {
+  return '<span class="mark mark-' + (codex ? 'codex' : fable ? 'fable' : 'claude') + ' mark-' + state + (active ? ' term-on' : '') + '"' + attrs
+    + ' title="' + esc(title) + '">' + (state === 'wait' ? MARK_SHAPES.wait + waitHtml : MARK_SHAPES[codex ? 'codex' : 'claude']) + '</span>';
+}
 
+// An agent terminal holds a wait under a clock, works under a spinner or ⏳,
+// and else waits for a prompt.
+const termState = (t) => (t.wait || /^\\s*⏰/u.test(t.name) ? 'wait' : ${BUSY_TITLE}.test(t.name) ? 'work' : 'idle');
+
+// The label of a terminal row. An agent's mark replaces the glyph of its title,
+// and a wait names its PR or time first.
+function termLabel(t) {
+  if (!t.claude && !t.codex) return esc(terminalName(t));
+  return agentMark(t, termState(t), '', terminalName(t) + (t.fable ? ' · Fable' : ''))
+    + (t.wait ? '<span class="wait-for">' + esc(t.wait) + ' · </span>' : '')
+    + esc(t.name.replace(/^\\s*(?:[✳✻◆◐-◓⠀-⣿⏳⏰]\\ufe0f?\\s*)+/u, ''));
+}
+
+// The scanned sessions of a PR without a terminal in this window, such as a
+// background session, an automatic job or a Codex review. A terminal stands
+// for the session of its process, or else for one session of its kind.
+function awaySessions(scanned, own) {
+  const shown = new Set(terminals.map((t) => t.pid).filter(Boolean));
+  return ['claude', 'codex'].flatMap((kind) => scanned.filter((a) => a.kind === kind && !shown.has(a.pid))
+    .slice(own.filter((t) => t[kind] && !scanned.some((a) => a.pid === t.pid)).length));
+}
+
+// The leading mark of another terminal's name, or a prompt.
 function terminalName(t) {
   if (!t.wait) return t.name;
   const title = t.name.replace(/^\\s*⏰\\ufe0f?\\s*/u, '');
   return '⏰ ' + t.wait + (title ? ' · ' + title : '');
 }
 
+function waitText(wait) {
+  const short = wait.replace(/^PR /, '').replace(/ min$/, 'm');
+  return '<span class="wait"><span class="long">' + esc(wait) + '</span><span class="short">' + esc(short) + '</span></span>';
+}
+
 function terminalMark({ name, wait }) {
-  if (wait) {
-    const short = wait.replace(/^PR /, '').replace(/ min$/, 'm');
-    return '⏰<span class="wait"><span class="long">' + esc(wait) + '</span><span class="short">' + esc(short) + '</span></span>';
-  }
+  if (wait) return '⏰' + waitText(wait);
   const m = /^\\s*([^\\p{L}\\p{N}\\s])/u.exec(name || '');
   return m ? esc(m[1]) : '›_';
 }
@@ -2001,13 +2059,13 @@ document.addEventListener('keydown', (event) => {
   }
 });
 document.addEventListener('click', (ev) => {
-  const claude = ev.target.closest('.claude');
+  const claude = ev.target.closest('[data-claude]');
   if (claude) {
     vscode.postMessage({ type: 'claude', repoPath: claude.dataset.claude });
     return;
   }
-  const codex = ev.target.closest('.codex');
-  if (codex?.dataset.codex) {
+  const codex = ev.target.closest('[data-codex]');
+  if (codex) {
     vscode.postMessage({ type: 'codex', repoPath: codex.dataset.codex });
     return;
   }
@@ -2021,7 +2079,7 @@ document.addEventListener('click', (ev) => {
     vscode.postMessage({ type: 'schema', repoPath: schema.dataset.schema });
     return;
   }
-  const term = ev.target.closest('.term');
+  const term = ev.target.closest('[data-term]');
   if (term) {
     vscode.postMessage({ type: 'terminal', key: term.dataset.term });
     return;
@@ -2161,8 +2219,8 @@ function claudeSession(c, repoPaths) {
   // pid-reuse guard: the record must describe this very process
   if (!meta.sessionId || !meta.cwd || (meta.procStart && String(meta.procStart) !== String(c.start))) return null;
   const name = meta.name || '';
-  if (PR_TITLE.test(name)) return { repo: prRepo(name, repoPaths), name };
-  return { repo: transcriptRepo(home, meta, repoPaths) || cwdRepo(c.cwd, repoPaths), name };
+  return { name, idle: meta.status === 'idle', fable: /fable/i.test(sessionModel({ id: meta.sessionId, cwd: meta.cwd }) || ''),
+    repo: PR_TITLE.test(name) ? prRepo(name, repoPaths) : transcriptRepo(home, meta, repoPaths) || cwdRepo(c.cwd, repoPaths) };
 }
 
 // The transcript (~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl) records
@@ -2287,7 +2345,8 @@ function scanAgents(repoPaths, candidates = agentProcesses(), logs = codexLogs(c
     const s = c.kind === 'claude' ? claudeSession(c, repoPaths)
       : agentPids.has(c.ppid) || (c.server && !loaded.has(c.pid)) ? null
         : { repo: PR_TITLE.test(title) ? prRepo(title, repoPaths) : cwdRepo(c.cwd, repoPaths), name: title };
-    if (s && s.repo) (map[s.repo] = map[s.repo] || []).push({ pid: c.pid, kind: c.kind, name: s.name });
+    if (s && s.repo) (map[s.repo] = map[s.repo] || []).push({ pid: c.pid, kind: c.kind, name: s.name,
+      ...(s.idle ? { idle: true } : {}), ...(s.fable ? { fable: true } : {}) });
   }
   // A Codex thread of a PR names its worktree, whatever folder Codex runs in.
   for (const [repo, threads] of Object.entries(codexThreads(logs, repoPaths))) {
@@ -3904,12 +3963,15 @@ function claudeTranscript(session) {
 }
 const replyModels = new Map(); // transcript → { size, model }
 
-// The model of the last reply in the transcript of a terminal's Claude session,
-// or null before the first reply. A /model choice shows with the next reply.
-// The transcript is read again only after it grew.
+// The model of the last reply in the transcript of a Claude session, or null
+// before the first reply. A /model choice shows with the next reply. The
+// transcript is read again only after it grew.
 function terminalModel(terminal) {
   const session = terminalSessions.get(terminal);
-  if (!session) return null;
+  return session ? sessionModel(session) : null;
+}
+
+function sessionModel(session) {
   const transcript = claudeTranscript(session);
   let size;
   try { size = fs.statSync(transcript).size; } catch { return null; }
@@ -4526,7 +4588,7 @@ class StatsViewProvider {
       terminalTrace?.state(t, match, codex ? 'codex' : claude ? 'claude' : 'other', look.label);
       return { key, name: look.label, ...(wait ? { wait } : {}), repoPath: match.row?.repoPath ?? null, active: t === active,
         claude, ...(codex ? { codex } : {}),
-        fable: claude && /fable/i.test(terminalModel(t) || ''), pin, ...(postponed ? { postponed: true } : {}) };
+        fable: claude && /fable/i.test(terminalModel(t) || ''), ...(claude && terminalSessions.get(t) ? { pid: terminalSessions.get(t).pid } : {}), pin, ...(postponed ? { postponed: true } : {}) };
     });
   }
 
@@ -4909,6 +4971,9 @@ class TerminalList {
     let label = (pane && pane.title) || terminal.name, cwd = (pane && pane.cwd) || '', wait;
     // Codex drops its spinner when idle. Leave the launch name alone until a title arrives.
     if (pane?.title && terminal.creationOptions?.env?.MINION_HQ_CODEX) {
+      // Codex ends its title with the name of its folder, which the sessions share.
+      const folder = ' | ' + path.basename(cwd);
+      if (cwd && label.endsWith(folder)) label = label.slice(0, -folder.length);
       if (/^[⠀-⣿]/u.test(label)) {
         const thread = this.waitThread(pane);
         if (thread?.mark) label = thread.mark + label.slice(1);

@@ -105,7 +105,7 @@ test('a visible view compares the terminals each second and posts only a change;
   assert.equal(f.intervals.size, 0, 'hiding the view stops its timer');
 });
 
-test('PR rows show their terminals, a Claude terminal replaces the Claude control, others come first under a terminals header, and clicks show a terminal', () => {
+test('PR rows show one mark for each agent terminal, a Claude terminal replaces the Claude control, others come first under a terminals header, and clicks show a terminal', () => {
   const f = fixture();
   const root = { innerHTML: '' }, posted = [];
   let receive, click;
@@ -128,15 +128,16 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
   const html = root.innerHTML;
   assert.match(html, /^<div class="row grp" [^>]*data-act="t\|p\|~terminals\|0">.*terminals \(2\)/);
   assert.ok(html.indexOf('bash local') < html.indexOf('>kylie<'), 'terminals without a PR row come first');
-  assert.match(html, /data-act="x\|4"><span class="twist"><\/span><span class="name">✳ pr-9 gone/);
+  assert.match(html, /data-act="x\|4"><span class="twist"><\/span><span class="name"><span class="mark mark-claude mark-idle" title="✳ pr-9 gone"><svg [^>]*aria-label="Claude">.*?<\/svg><\/span>pr-9 gone<\/span>/,
+    'the mark replaces the glyph of the title');
   assert.match(html, /<div class="row hdr term-on" [^>]*data-act="t\|r\|\/w\/pr-7\|1">/);
-  assert.match(html, /<span class="term term-on" data-term="2" title="✳ pr-7 idle">✳<\/span><span class="term" data-term="3" title="codex &lt;b&gt;">›_<\/span>/);
-  assert.match(html, /data-term="5" title="bash">›_<\/span><span class="claude" data-claude="\/w\/pr-8"/, 'a shell without Claude keeps the control');
+  assert.match(html, /<span class="marks"><span class="mark mark-claude mark-idle term-on" data-term="2" title="✳ pr-7 idle"><svg [^>]*aria-label="Claude">.*?<\/svg><\/span><span class="term" data-term="3" title="codex &lt;b&gt;">›_<\/span><\/span>/);
+  assert.match(html, /data-term="5" title="bash">›_<\/span><\/span><span class="acts"><span class="claude" data-claude="\/w\/pr-8"/, 'a shell without Claude keeps the control, under the mouse');
   assert.equal([...html.matchAll(/class="claude"/g)].length, 1, 'the row with a Claude terminal has no Claude control');
   assert.deepEqual(plain(posted.filter((m) => m.type === 'order').map((m) => m.keys)), [['1', '4', '2', '3', '5']],
     'the cycling order is the order of the rows');
 
-  click({ target: { closest: (selector) => selector === '.term' ? { dataset: { term: '3' } } : null } });
+  click({ target: { closest: (selector) => selector === '[data-term]' ? { dataset: { term: '3' } } : null } });
   click({ target: { closest: (selector) => selector === '.row' ? { dataset: { act: 'x|1' } } : null } });
   assert.deepEqual(plain(posted.filter((m) => m.type === 'terminal')), [{ type: 'terminal', key: '3' }, { type: 'terminal', key: '1' }]);
 
@@ -148,9 +149,9 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
   f.provider.terminalList.panes.set('-L minion-codex\n=new-1', { title: 'pr-7 fix' });
   receive({ data: { type: 'data', repos: [row('/w/pr-7', { serial: 7, status: 'wip' })],
     terminals: f.provider.terminals(), agents: { '/w/pr-7': [{ kind: 'codex', pid: 7, waiting: true }] } } });
-  assert.match(root.innerHTML, /title="✳ pr-7 review">✳<\/span>/);
-  assert.match(root.innerHTML, /title="◆ pr-7 fix">◆<\/span>/);
-  assert.match(root.innerHTML, /class="agent" [^>]*>◆ codex<\/span>/);
+  assert.match(root.innerHTML, /class="mark mark-claude mark-idle" data-term="[^"]*" title="✳ pr-7 review"><svg [^>]*aria-label="Claude">/);
+  assert.match(root.innerHTML, /class="mark mark-codex mark-idle" data-term="[^"]*" title="◆ pr-7 fix"><svg [^>]*aria-label="Codex">/);
+  assert.doesNotMatch(root.innerHTML, /data-codex=|class="agent"/, 'the Codex terminal stands for the scanned Codex session');
 
   receive({ data: { type: 'terminals', terminals: [
     { key: '1', name: '⏰ check <orders>', wait: '7 min', repoPath: null },
@@ -159,12 +160,15 @@ test('PR rows show their terminals, a Claude terminal replaces the Claude contro
     { key: '4', name: '⏰ pr-7 timed', wait: '3 min', repoPath: '/w/pr-7', claude: true },
   ] } });
   assert.match(root.innerHTML, /class="name">⏰ 7 min · check &lt;orders&gt;<\/span>/);
-  assert.match(root.innerHTML, /data-term="2" title="⏰ PR 1801 · pr-7 review">⏰<span class="wait"><span class="long">PR 1801<\/span><span class="short">1801<\/span>/);
-  assert.match(root.innerHTML, /data-term="3" title="⏰ pr-7 other">⏰<\/span>/);
-  assert.match(root.innerHTML, /data-term="4" title="⏰ 3 min · pr-7 timed">⏰<span class="wait"><span class="long">3 min<\/span><span class="short">3m<\/span>/);
+  const clock = '<svg [^>]*aria-label="Wait">.*?</svg>';
+  assert.match(root.innerHTML, new RegExp('class="mark mark-codex mark-wait" data-term="2" title="⏰ PR 1801 · pr-7 review">' + clock
+    + '<span class="wait"><span class="long">PR 1801</span><span class="short">1801</span>'));
+  assert.match(root.innerHTML, new RegExp('class="mark mark-claude mark-wait" data-term="3" title="⏰ pr-7 other">' + clock + '</span>'));
+  assert.match(root.innerHTML, new RegExp('data-term="4" title="⏰ 3 min · pr-7 timed">' + clock
+    + '<span class="wait"><span class="long">3 min</span><span class="short">3m</span>'));
 });
 
-test('a terminal whose Claude session runs on Fable carries the Fable mark in its PR row and in its terminal row', () => {
+test('a terminal whose Claude session runs on Fable has a purple mark in its PR row and in its terminal row', () => {
   const f = fixture();
   const root = { innerHTML: '' };
   let receive;
@@ -182,11 +186,60 @@ test('a terminal whose Claude session runs on Fable carries the Fable mark in it
     { key: '3', name: '◐ pr-7 fable', repoPath: '/w/pr-7', active: false, claude: true, fable: true },
   ] } });
   const html = root.innerHTML;
-  const mark = '<svg class="fable" [^>]*aria-label="Fable"><title>Fable</title>';
-  assert.match(html, new RegExp('<span class="name">✳ kylie-b7</span>' + mark));
-  assert.match(html, /<span class="term" data-term="2" title="✳ pr-7 opus">✳<\/span>/);
-  assert.match(html, new RegExp('<span class="term" data-term="3" title="◐ pr-7 fable · Fable">◐' + mark));
-  assert.equal([...html.matchAll(/class="fable"/g)].length, 2);
+  assert.match(html, /<span class="name"><span class="mark mark-fable mark-idle" title="✳ kylie-b7 · Fable"><svg [^>]*aria-label="Claude">.*?<\/svg><\/span>kylie-b7<\/span>/);
+  assert.match(html, /<span class="mark mark-claude mark-idle" data-term="2" title="✳ pr-7 opus">/);
+  assert.match(html, /<span class="mark mark-fable mark-work" data-term="3" title="◐ pr-7 fable · Fable">/, 'a spinner shows work');
+  assert.equal([...html.matchAll(/mark-fable/g)].length, 2);
+});
+
+test('a session without a terminal in this window has a mark that opens it, and the pin of an unpinned row waits under the mouse', () => {
+  const f = fixture();
+  const root = { innerHTML: '' }, posted = [];
+  let receive, click;
+  const script = f.getHtml('N').match(/<script nonce="N">([^]*)<\/script>/)[1];
+  vm.runInNewContext(script, {
+    acquireVsCodeApi: () => ({ getState: () => ({ collapsed: {} }), setState() {}, postMessage: (m) => posted.push(m) }),
+    document: { getElementById: () => root, addEventListener: (type, handler) => { if (type === 'click') click = handler; } },
+    window: { addEventListener: (type, handler) => { if (type === 'message') receive = handler; } },
+  });
+  const row = (n) => ({ repoPath: '/w/pr-' + n, name: 'pr-' + n, branch: 'pr-' + n, totals: { add: 0, del: 0 }, staged: [], unstaged: [],
+    untracked: [], commits: [], pr: { serial: n, status: 'wip' } });
+  const cut = (n) => {
+    const from = root.innerHTML.indexOf('data-act="t|r|/w/pr-' + n + '|1"'), to = root.innerHTML.indexOf('<div class="row', from);
+    return root.innerHTML.slice(from, to < 0 ? undefined : to);
+  };
+  receive({ data: { type: 'data', repos: [row(7), row(8), row(9), row(10)], pins: { '/w/pr-9': 5 }, terminals: [
+    { key: '1', name: '◐ pr-7 work', repoPath: '/w/pr-7', claude: true, pid: 71 },
+    { key: '2', name: '✳ pr-8 attached', repoPath: '/w/pr-8', claude: true },
+  ], agents: {
+    '/w/pr-7': [{ kind: 'claude', pid: 71, name: 'pr-7 work' }, { kind: 'claude', pid: 72, name: 'pr-7 job', idle: true, fable: true }, { kind: 'codex', pid: 73, name: '' }],
+    '/w/pr-8': [{ kind: 'claude', pid: 81, name: 'pr-8 attached' }],
+    '/w/pr-10': [{ kind: 'codex', pid: 91, name: 'pr-10: fix', waiting: true }],
+  } } });
+
+  const pr7 = cut(7);
+  assert.match(pr7, /<span class="marks"><span class="mark mark-claude mark-work" data-term="1" /, 'the terminal stands for the session of its process');
+  assert.match(pr7, /<span class="mark mark-fable mark-idle" data-claude="\/w\/pr-7" title="Claude “pr-7 job” \(pid 72\) · Fable: no terminal in this window; a click opens it">/);
+  assert.match(pr7, /<span class="mark mark-codex mark-work" data-codex="\/w\/pr-7" title="Codex \(pid 73\): no terminal/);
+  assert.equal([...pr7.matchAll(/class="mark /g)].length, 3, 'one mark for each of the three sessions');
+  assert.doesNotMatch(pr7, /class="(claude|codex)/, 'a row with an agent terminal has no start control');
+  assert.match(pr7, /<span class="acts"><span class="pin" data-pin="\/w\/pr-7"/, 'the pin of an unpinned row shows under the mouse');
+
+  assert.equal([...cut(8).matchAll(/class="mark /g)].length, 1, 'a terminal without a session process stands for one session of its kind');
+  const pr9 = cut(9);
+  assert.doesNotMatch(pr9, /class="marks"/, 'a PR without a session has no mark');
+  assert.match(pr9, /<span class="acts"><span class="claude" data-claude="\/w\/pr-9"[^]*<span class="codex" [^>]*data-codex="\/w\/pr-9"[^]*<\/span><\/span><span class="pin pin-on" data-pin="\/w\/pr-9"/,
+    'the start controls show under the mouse, and the pin of a pinned row always');
+  const pr10 = cut(10);
+  assert.match(pr10, /<span class="mark mark-codex mark-idle" data-codex="\/w\/pr-10"/);
+  assert.match(pr10, /<span class="acts"><span class="claude" data-claude="\/w\/pr-10"/, 'the other kind keeps its start control');
+  assert.doesNotMatch(pr10, /class="codex/, 'the mark of a kind replaces its start control');
+  assert.match(f.getHtml('N'), /\.acts \{ display: none;[^}]*\}[^]*\.row:hover \.acts \{ display: inline-flex; \}/);
+
+  click({ target: { closest: (selector) => selector === '[data-claude]' ? { dataset: { claude: '/w/pr-7' } } : null } });
+  click({ target: { closest: (selector) => selector === '[data-codex]' ? { dataset: { codex: '/w/pr-10' } } : null } });
+  assert.deepEqual(plain(posted.filter((m) => m.type === 'claude' || m.type === 'codex')),
+    [{ type: 'claude', repoPath: '/w/pr-7' }, { type: 'codex', repoPath: '/w/pr-10' }]);
 });
 
 test('a publish with unchanged rows leaves the rows in place, so a click during a refresh is not lost', () => {

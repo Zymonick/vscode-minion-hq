@@ -70,6 +70,52 @@ test('a shortcut, an untagged command, a PR resume and a restore have distinct s
   assert.doesNotMatch(JSON.stringify(f.events), /private|resume.*00000000|shellArgs/);
 });
 
+test('Ctrl+Shift+J opens Claude once for a ready PR even when Codex shows a spinner', async () => {
+  const f = fixture();
+  const row = { ...repo, name: 'pr-7', pr: { serial: 7, status: 'ready-to-land' } };
+  const next = { repoPath: '/private/pr-8', name: 'pr-8', pr: { serial: 8, status: 'blocked' } };
+  f.provider.repos = [row.repoPath, next.repoPath];
+  for (const r of [row, next]) f.provider.data.set(r.repoPath, r);
+  await f.openCodex(null);
+  const key = f.window.terminals.at(-1).creationOptions.env.MINION_HQ_CODEX;
+  f.provider.terminalList.panes.set('-L minion-codex\n=' + key, { title: '⠙ pr-7 [ready to land]', pid: 9 });
+  f.provider.agents[row.repoPath] = [{ pid: 9, kind: 'codex', waiting: false }];
+
+  const binding = bindings.find(b => b.key === 'ctrl+shift+j');
+  const press = () => f.commands.get(binding.command)(binding.args);
+  await press();
+  const opened = () => f.window.terminals.map(t => t.creationOptions?.env?.MINION_HQ_CLAUDE_PR).filter(Boolean);
+  assert.deepEqual(opened(), [row.repoPath]);
+  assert.equal(f.window.terminals.at(-1).creationOptions.cwd, row.repoPath);
+  assert.equal(f.by('show').at(-1).source, 'claude.next.binding');
+  await press();
+  assert.deepEqual(opened(), [row.repoPath, next.repoPath]);
+});
+
+test('Codex still blocks another Codex launch and work on a blocked PR', async () => {
+  const f = fixture();
+  const row = { ...repo, name: 'pr-7', pr: { serial: 7, status: 'ready-to-land' } };
+  f.provider.repos = [row.repoPath];
+  f.provider.data.set(row.repoPath, row);
+  const codex = { kind: 'codex', waiting: true };
+  f.provider.agents[row.repoPath] = [codex];
+  const skipped = [];
+  f.window.showInformationMessage = message => skipped.push(message);
+  await f.commands.get('scmDiffStats.codex.continueNext')();
+  const openClaude = f.commands.get('scmDiffStats.claude.continueNext');
+  row.pr.status = 'blocked';
+  await openClaude();
+  row.pr.status = 'ready-to-land';
+  f.provider.agents[row.repoPath] = [codex, { kind: 'claude' }];
+  await openClaude();
+  assert.equal(skipped.length, 3);
+  assert.equal(f.by('create').length, 0);
+
+  f.provider.agents[row.repoPath] = [codex];
+  await openClaude();
+  assert.equal(f.window.terminals.at(-1).creationOptions.env.MINION_HQ_CLAUDE_PR, row.repoPath);
+});
+
 test('open, first interaction, activation and exit use one id even when open arrives before create returns', async () => {
   const f = fixture();
   const create = f.window.createTerminal.bind(f.window);

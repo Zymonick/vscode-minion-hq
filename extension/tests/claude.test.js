@@ -203,7 +203,7 @@ test('New Claude Session starts claude without a PR in the first folder, or name
   assert.deepEqual(f.errors, ['Minion HQ: the claude CLI is not on PATH or in ~/.local/bin']);
 });
 
-test('Continue Next PR opens the first blocked or ready-to-land PR row from the top without a Claude terminal or agent', async (t) => {
+test('Continue Next PR follows row order and skips postponed PRs and open Claude sessions', async (t) => {
   const f = fixture(t);
   const pr = (serial, status, extra) => {
     const repoPath = path.join(path.dirname(f.repo), 'pr-' + serial);
@@ -235,7 +235,7 @@ test('Continue Next PR opens the first blocked or ready-to-land PR row from the 
   f.terminals.push(f.made[2]);
   await f.provider.continueNextPr();
   assert.equal(f.created.length, 3);
-  assert.deepEqual(f.infos, ['Minion HQ: each blocked or ready-to-land PR that is not postponed has a session.']);
+  assert.deepEqual(f.infos, ['Minion HQ: no blocked or ready-to-land PR is available.']);
   assert.deepEqual(f.errors, []);
 });
 

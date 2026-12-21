@@ -2,7 +2,7 @@
   "name": "scm-diff-stats",
   "displayName": "Minion HQ",
   "description": "A command center for your worktrees, diffs, and branch tools.",
-  "version": "0.13.143",
+  "version": "0.13.144",
   "icon": "media/minion-hq.png",
   "publisher": "simon",
   "engines": {
@@ -113,7 +113,7 @@
       },
       {
         "command": "scmDiffStats.claude.continueNext",
-        "title": "Minion HQ: Continue Next PR without a Session"
+        "title": "Minion HQ: Continue Next PR with Claude"
       },
       {
         "command": "scmDiffStats.refresh",

@@ -4395,18 +4395,21 @@ class StatsViewProvider {
     }
   }
 
-  // Continue Next PR (Ctrl+Shift+J) does what the Claude control of the first
-  // PR row from the top does whose PR is blocked or ready to land and not
-  // postponed, with no Claude terminal of the window and no agent at work in
-  // it. A wip PR is left alone: its session works, also in the background.
-  // Rows that the view did not show yet follow in repository order.
-  continueNextPr(open = repo => this.claudeControl(repo, 'claude.next.command')) {
-    const busy = new Set(this.terminals().filter((t) => t.claude || t.codex).map((t) => t.repoPath));
-    const repo = [...new Set([...this.rowOrder, ...this.repos])].map((p) => this.data.get(p))
-      .find((r) => r && r.pr && !r.postponed && /^(blocked|ready-to-land)$/.test(r.pr.status)
-        && !busy.has(r.repoPath) && !this.agents[r.repoPath]?.length);
-    if (repo) return open(repo);
-    vscode.window.showInformationMessage('Minion HQ: each blocked or ready-to-land PR that is not postponed has a session.');
+  // A ready PR can still have a Codex turn that waits for another PR.
+  // Ctrl+Shift+J opens Claude there once, even while Codex shows a spinner.
+  continueNextPr(agent = 'claude', arg) {
+    const terminals = this.terminals();
+    for (const repoPath of new Set([...this.rowOrder, ...this.repos])) {
+      const repo = this.data.get(repoPath);
+      const status = repo?.pr?.status;
+      if (repo?.postponed || !['blocked', 'ready-to-land'].includes(status)) continue;
+      const allowCodex = agent === 'claude' && status === 'ready-to-land';
+      if (terminals.some(t => t.repoPath === repoPath && (t.claude || (t.codex && !allowCodex)))) continue;
+      if (this.agents[repoPath]?.some(a => !allowCodex || a.kind !== 'codex')) continue;
+      if (agent === 'codex') return openCodex(repo, KYLIE, 'codex.next');
+      return this.claudeControl(repo, commandSource('claude.next', arg));
+    }
+    vscode.window.showInformationMessage('Minion HQ: no blocked or ready-to-land PR is available.');
   }
 
   async finishCodex() {
@@ -5006,12 +5009,12 @@ function registerTerminals(context, provider) {
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.new',
     arg => openCodex(null, KYLIE, commandSource('codex.new', arg))));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.continueNext', () =>
-    provider.continueNextPr(repo => openCodex(repo, KYLIE, 'codex.next'))));
+    provider.continueNextPr('codex')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.wait', toggleCodexWait));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.minion', () => openCodex(null, '/home/azrael/vscode-minion-hq', 'codex.minion')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.business', () => openCodex(null, '/home/azrael/business-operations', 'codex.business')));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.continueNext', arg =>
-    provider.continueNextPr(repo => provider.claudeControl(repo, commandSource('claude.next', arg)))));
+    provider.continueNextPr('claude', arg)));
   return prompts;
 }
 

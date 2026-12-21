@@ -662,18 +662,19 @@ and focuses the terminal. Without the `claude` CLI it shows an error and opens
 no terminal. In a terminal, the key runs the command only when
 `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`.
 
-Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR without a Session`
-in any part of the window (Simon, 2026-12-11). It does what the [Claude
-control](#claude-per-pr) of the first PR row from the top does whose PR has a
-worktree, is `blocked` or `ready to land`, is not postponed, has no Claude
-terminal of the window and no agent at work in its worktree, as its `●` marker
-shows. A PR in another state, such as `wip`, is skipped, because its session
-works, also in the background (Simon, 2026-12-11). The rows keep the order of
-the view, which the view posts when it changes; rows that the view did not
-show yet follow in [repository order](#repository-order). Each press thus
-opens the next such PR, because the PR that the last press opened has a
-Claude terminal. Without such a PR, a message tells so and nothing opens. In a
-terminal, the key needs `scmDiffStats.claude.continueNext` in
+Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR with Claude`
+in any part of the window. It opens [Claude](#claude-per-pr) for the first
+`blocked` or `ready to land` PR with a worktree and no live Claude session
+or Claude terminal in the window. It skips postponed PRs. A Codex terminal
+or session excludes a blocked PR. For a ready PR, the shortcut uses Kylie's
+status even when Codex shows a spinner, as when it waits for another PR
+(Simon, 2026-12-21). The Codex session stays open.
+
+The command follows the order of the view, then
+[repository order](#repository-order) for rows the view has yet to show.
+Each press skips the Claude terminals that earlier presses opened. If no PR
+qualifies, a message says so. In a terminal, the key needs
+`scmDiffStats.claude.continueNext` in
 `terminal.integrated.commandsToSkipShell`.
 
 In a terminal, Shift+Enter sends Esc and Enter, the bytes of Alt+Enter, so

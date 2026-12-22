@@ -569,7 +569,8 @@ same mark, and the mark replaces the glyph at the start of the label. When
 the last reply of a terminal's Claude session came from a Fable model, its
 mark is purple and the mark's tooltip ends with `· Fable`. The agent scan
 finds the session of each terminal; the model comes from the last reply in
-the session's transcript, so a `/model` choice shows with the next reply.
+the session's transcript, so a `/model` choice shows with the next reply. A
+`claude attach` terminal shows the model of its background session.
 While a terminal of the PR runs Claude, its mark
 replaces the PR row's Claude control. A terminal runs Claude when the Claude
 control opened it, when it shows a claude tmux session, or when its label

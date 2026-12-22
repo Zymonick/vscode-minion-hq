@@ -883,14 +883,42 @@ test('only the old background job with a lost attach terminal opens again, once,
 
 // A process whose command line is `<node> <word>`, as `claude attach <id>` turns
 // into `claude agents` when Simon types /exit or ←.
-async function spawnChild(t, word) {
+async function spawnChild(t, word, ...args) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-child-'));
   fs.writeFileSync(path.join(dir, word), 'setTimeout(() => {}, 60000);\n');
-  const child = require('node:child_process').spawn(process.execPath, [word], { cwd: dir, stdio: 'ignore' });
+  const child = require('node:child_process').spawn(process.execPath, [word, ...args], { cwd: dir, stdio: 'ignore' });
   t.after(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
   await new Promise((resolve) => child.once('spawn', resolve));
   return child;
 }
+
+test('a `claude attach` terminal has the model of its background session, which is no session to restore', async (t) => {
+  const f = fixture(t);
+  const record = (pid, id, start = procStart(pid)) => fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({
+    pid, procStart: start, entrypoint: 'cli', cwd: f.workspace, startedAt: 2000, kind: 'bg', sessionId: id + '-0000-4000-8000-000000000000', jobId: id }));
+  const project = path.join(f.env.HOME, '.claude', 'projects', f.workspace.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(project, { recursive: true });
+  const reply = (id, model) => fs.writeFileSync(path.join(project, id + '-0000-4000-8000-000000000000.jsonl'),
+    JSON.stringify({ type: 'assistant', message: { model, content: [] } }) + '\n');
+  reply('11111111', 'claude-opus-5-6');
+  reply('22222222', 'claude-fable-5-2');
+  const other = f.child(), session = f.child();
+  record(other, '11111111');
+  record(session, '22222222');
+  const viewing = await spawnChild(t, 'attach', '22222222'), ended = await spawnChild(t, 'attach', '33333333');
+  const shown = f.terminal('✳ pr-7 fork', viewing.pid), gone = f.terminal('✳ pr-8 fork', ended.pid);
+  f.terminals.push(shown, gone);
+  assert.deepEqual(Array.from(await f.claudeTerminalSessions()), []);
+  assert.equal(f.terminalModel(shown), 'claude-fable-5-2');
+  assert.equal(f.terminalModel(gone), null, 'a job without a session record has no model');
+  f.provider.terminalList = new f.TerminalList();
+  const row = f.provider.terminals()[0];
+  assert.deepEqual([row.repoPath, row.fable, row.pin, row.pid], [f.repo, true, null, undefined]);
+
+  record(session, '22222222', '1');
+  await f.claudeTerminalSessions();
+  assert.equal(f.terminalModel(shown), null, 'the record describes another process');
+});
 
 test('an attach terminal closes when its view leaves the session for the agent view', async (t) => {
   const f = fixture(t);

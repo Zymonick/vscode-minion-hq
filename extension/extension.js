@@ -3811,8 +3811,26 @@ function claudeInTree(pid, depth = 3) {
   return null;
 }
 
+// The background session that process pid shows with `claude attach <job id>`.
+function attachedSession(pid) {
+  const dir = path.join(process.env.HOME || '', '.claude', 'sessions');
+  try {
+    const [, verb, job] = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+    if (verb !== 'attach' || !job) return null;
+    for (const name of fs.readdirSync(dir)) {
+      let meta;
+      try { meta = JSON.parse(fs.readFileSync(path.join(dir, name))); } catch { continue; }
+      const session = meta.kind === 'bg' && attachJob(meta) === job && claudeRecord(meta.pid);
+      if (session) return session;
+    }
+  } catch { /* the process has exited, or Claude has no session records */ }
+  return null;
+}
+
 // The Claude sessions that this window's terminals show, in terminal order: the
-// claude tmux session that a terminal attaches, or claude below its process.
+// claude tmux session that a terminal attaches, or claude below its process. A
+// background session that a terminal attaches gives only its model: it keeps
+// running without the window, so it is no session to restore.
 async function claudeTerminalSessions(tmux = NO_TMUX) {
   const sessions = [];
   for (const terminal of vscode.window.terminals) {
@@ -3822,6 +3840,9 @@ async function claudeTerminalSessions(tmux = NO_TMUX) {
     const session = pid && claudeInTree(pid);
     if (session) terminalSessions.set(terminal, session);
     else terminalSessions.delete(terminal);
+    const background = pid && !session && attachedSession(pid);
+    if (background) backgroundSessions.set(terminal, background);
+    else backgroundSessions.delete(terminal);
     if (session && !sessions.some((s) => s.id === session.id)) sessions.push(session);
   }
   return sessions;
@@ -3962,6 +3983,8 @@ function claudeReplyModel(line) {
 
 // The Claude session that each terminal of this window showed at the last scan.
 const terminalSessions = new WeakMap(); // terminal → { id, cwd, started, pid }
+// The background session that each `claude attach` terminal showed at the last scan.
+const backgroundSessions = new WeakMap(); // terminal → { id, cwd, started, pid }
 
 function claudeTranscript(session) {
   return path.join(process.env.HOME || '', '.claude', 'projects',
@@ -3973,7 +3996,7 @@ const replyModels = new Map(); // transcript → { size, model }
 // before the first reply. A /model choice shows with the next reply. The
 // transcript is read again only after it grew.
 function terminalModel(terminal) {
-  const session = terminalSessions.get(terminal);
+  const session = terminalSessions.get(terminal) || backgroundSessions.get(terminal);
   return session ? sessionModel(session) : null;
 }
 

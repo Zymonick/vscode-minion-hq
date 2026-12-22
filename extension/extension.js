@@ -4523,6 +4523,8 @@ class StatsViewProvider {
   }
 
   // A ready Codex terminal stays eligible even when it waits for another PR.
+  // An idle Claude session without a terminal in this window, such as a
+  // background session after a window restart, waits for Simon: it opens.
   // Advance past the last choice so repeated presses reach the other rows.
   continueNextPr(agent = 'auto', arg) {
     const terminals = this.terminals();
@@ -4537,12 +4539,13 @@ class StatsViewProvider {
       const ready = agent === 'auto' && status === 'ready-to-land';
       const codex = ready && own.find(t => t.codex);
       if (!codex && own.length) continue;
-      if (!codex && agents.some(a => !ready || a.kind !== 'codex')) continue;
+      const opens = a => a.kind === 'codex' ? ready : agent === 'auto' && a.idle;
+      if (!codex && !agents.every(opens)) continue;
       if (agent === 'codex') return openCodex(repo, KYLIE, 'codex.next');
       this.lastContinuedPr = repoPath;
       // A terminal opened before its PR keeps its new-* key.
       if (codex) return this.showTerminalByKey(codex.key, commandSource('codex.next', arg));
-      if (agents.some(a => a.kind === 'codex') || repo.pr.lastAgent?.kind === 'codex') {
+      if (agents.some(a => a.kind === 'codex') || (!agents.length && repo.pr.lastAgent?.kind === 'codex')) {
         return openCodex(repo, KYLIE, commandSource('codex.next', arg), { resumeOnly: true });
       }
       return this.claudeControl(repo, commandSource('claude.next', arg));

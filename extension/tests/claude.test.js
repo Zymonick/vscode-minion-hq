@@ -243,6 +243,33 @@ test('Continue Next PR follows row order and skips postponed PRs and open Claude
   assert.deepEqual(f.errors, []);
 });
 
+test('Continue Next PR attaches an idle background session without a terminal, not one that works', async (t) => {
+  const f = fixture(t);
+  f.session('f5f95938-6f0e-4ab0-9d5a-3f1f3d6d1c11', 'pr-7: fork');
+  fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({ pid: process.pid,
+    sessionId: 'f5f95938-6f0e-4ab0-9d5a-3f1f3d6d1c11', cwd: f.workspace, procStart: procStart(process.pid), entrypoint: 'cli',
+    kind: 'bg', jobId: 'f5f95938' }));
+  f.provider.repos = [f.repo];
+  f.provider.terminalList = new f.TerminalList();
+  Object.assign(f.provider.data.get(f.repo).pr, { status: 'blocked', lastAgent: { kind: 'codex' } });
+  const claude = { pid: process.pid, kind: 'claude', name: 'pr-7' };
+  for (const agents of [[claude], [{ ...claude, idle: true }, { ...claude, pid: 1 }]]) {
+    f.provider.agents = { [f.repo]: agents };
+    await f.provider.continueNextPr();
+  }
+  f.provider.agents = { [f.repo]: [{ ...claude, idle: true }] };
+  await f.provider.continueNextPr('codex');
+  assert.equal(f.created.length, 0, 'a session works, or the Codex command leaves the PR to its Claude session');
+  assert.equal(f.infos.length, 3);
+  await f.provider.continueNextPr();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.workspace, shellPath: f.claude,
+    shellArgs: ['attach', 'f5f95938'], env: { MINION_HQ_CLAUDE_PR: f.repo } }]);
+  f.terminals.push(...f.made);
+  await f.provider.continueNextPr();
+  assert.equal(f.created.length, 1, 'its open terminal excludes the PR');
+  assert.deepEqual(f.errors, []);
+});
+
 test("new Claude terminals keep Claude's live title and stay attached to their PR", async (t) => {
   const f = fixture(t);
   await f.click();

@@ -679,12 +679,16 @@ Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR` in any part of
 the window. It visits `blocked` and `ready to land` PRs with a worktree in
 view order, then [repository order](#repository-order) for rows the view
 has yet to show. Each press starts after the last choice and wraps around.
-It skips postponed PRs and blocked PRs with live agents.
+It skips postponed PRs, PRs with an open Claude terminal and blocked PRs
+with live agents. An idle Claude session without a terminal in this window
+does not count as live: the shortcut opens it, such as a background session
+that stayed detached after a window restart (Simon, 2026-12-22).
 
 On a ready PR, the shortcut focuses its open Codex terminal even if Codex
 shows a spinner or Claude is also open (Simon, 2026-12-21). Otherwise it
-skips PRs with a live Claude session. For other rows it resumes Codex if
-the PR has a live Codex thread or Codex worked on it last. It checks the
+skips PRs with a Claude session that works. For other rows it resumes Codex if
+the PR has a live Codex thread, or if no agent is live and Codex worked on
+it last. It checks the
 [Codex session registry](#codex-sessions) before a resume. It can reattach
 a pane that predates the PR by the exact PR number at the start of its title.
 An ambiguous match or a missing thread shows an error.

@@ -513,10 +513,13 @@ Claude sessions at their tab places:
   old client once, so the old terminal ends by itself and the session keeps
   running. The `Minion HQ` output channel logs each such session.
 - Before it restores Claude sessions, the restoring window opens the shells
-  `bash local` and `bash prd`, so both lead the terminal list of a window that
-  VS Code restored nothing in. `bash local` opens in the default profile and
+  `bash local`, `bash prd` and `dobby`, so they lead the terminal list of a window
+  that VS Code restored nothing in. `bash local` opens in the default profile and
   shows the panel without focus. `bash prd` runs `bash -ic 'ssh prd; exec
-  bash'`, so it connects again when VS Code restores it. A shell that a
+  bash'`, so it connects again when VS Code restores it. `dobby` runs `bash
+  -ic 'dobby; exec bash'`: the command `dobby` of business-operations
+  `agent-config` shows the runs of the WhatsApp bot Dobby live, and after
+  Ctrl+C the terminal is a local shell (Simon, 2026-12-22). A shell that a
   terminal of the window has by name stays as it is. VS Code can reconnect
   the shells of an earlier window some seconds after the terminals settled,
   as after a lost connection, and give them their names only later. For one
@@ -558,8 +561,8 @@ extension created with `hideFromUser`, such as the `install` terminal in which
 Remote-SSH holds the window's SSH connection on the laptop. A terminal belongs to a PR row when
 that row's Claude control opened it, when its label starts with the
 PR number, such as `✳ pr-7 …` or `Claude pr-7`, or when its folder is in the
-PR worktree, also after `ci land` deleted it. The shells `bash local` and
-`bash prd` never belong to a PR row, also with Claude in them or in a PR
+PR worktree, also after `ci land` deleted it. The shells `bash local`,
+`bash prd` and `dobby` never belong to a PR row, also with Claude in them or in a PR
 worktree. A PR row shows a mark for each of its terminals after its label;
 the tooltip holds the terminal's label. A terminal that runs Claude or Codex
 has the mark of its agent (see Agents at work): the label tells whether it

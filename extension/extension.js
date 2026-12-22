@@ -3676,9 +3676,12 @@ function attachClaudeTmux(name, source = 'claude.restore') {
 
 // The plain shells that lead the terminal list of the restoring window. The
 // prd shell starts ssh itself, so a terminal that VS Code restores connects
-// again; after ssh it is a local shell.
+// again; after ssh it is a local shell. dobby shows the runs of the WhatsApp
+// bot live (business-operations agent-config ~/.local/bin/dobby); after Ctrl+C
+// it is a local shell.
 const SHELL_TERMINALS = [{ name: 'bash local' },
-  { name: 'bash prd', shellPath: '/bin/bash', shellArgs: ['-ic', 'ssh prd; exec bash'] }];
+  { name: 'bash prd', shellPath: '/bin/bash', shellArgs: ['-ic', 'ssh prd; exec bash'] },
+  { name: 'dobby', shellPath: '/bin/bash', shellArgs: ['-ic', 'dobby; exec bash'] }];
 
 const SHELL_RECONNECT_MS = 60000;
 const SHELL_RECONNECT_CHECK_MS = 1000;
@@ -3693,7 +3696,7 @@ function openShellTerminals(watch = SHELL_RECONNECT_MS, every = SHELL_RECONNECT_
   const opened = new Map();
   for (const shell of SHELL_TERMINALS) {
     if (vscode.window.terminals.some((t) => t.name === shell.name)) continue;
-    const terminal = createTerminal(shell.shellPath ? 'shell.prd' : 'shell.local', 'start', shell);
+    const terminal = createTerminal('shell.' + shell.name.split(' ').pop(), 'start', shell);
     if (!shell.shellPath) showTerminal(terminal, 'shell.local', true);
     opened.set(shell.name, terminal);
     log(`shell restore: opened ${shell.name}`);

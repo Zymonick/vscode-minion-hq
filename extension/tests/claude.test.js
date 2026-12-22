@@ -728,16 +728,18 @@ test('a session whose folder a restored terminal waits in is neither attached no
     'each attached terminal waits in the folder of its session');
 });
 
-test('the restoring window opens bash local and bash prd first, once each', (t) => {
+test('the restoring window opens bash local, bash prd and dobby first, once each', (t) => {
   const f = fixture(t);
   f.openShellTerminals(10, 5);
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ name: 'bash local' },
-    { name: 'bash prd', shellPath: '/bin/bash', shellArgs: ['-ic', 'ssh prd; exec bash'] }]);
+    { name: 'bash prd', shellPath: '/bin/bash', shellArgs: ['-ic', 'ssh prd; exec bash'] },
+    { name: 'dobby', shellPath: '/bin/bash', shellArgs: ['-ic', 'dobby; exec bash'] }]);
   assert.deepEqual(f.sent, [], 'the prd shell starts ssh itself, also when VS Code restores it');
   assert.deepEqual(f.shown, ['bash local (no focus)'], 'the local shell shows the panel without focus');
-  assert.deepEqual(f.logged, ['shell restore: opened bash local', 'shell restore: opened bash prd']);
+  assert.deepEqual(f.logged, ['shell restore: opened bash local', 'shell restore: opened bash prd',
+    'shell restore: opened dobby']);
   f.created.length = 0;
-  f.terminals.push(f.terminal('bash prd'));
+  f.terminals.push(f.terminal('bash prd'), f.terminal('dobby'));
   f.openShellTerminals(10, 5);
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ name: 'bash local' }], 'a reconnected shell is kept');
 });

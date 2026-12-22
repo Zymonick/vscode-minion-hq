@@ -720,7 +720,11 @@ The old client also makes each reload open the session again, even after
 match its record always stays detached. `/exit` or ← in `claude attach` keeps the
 session running and turns the process into `claude agents`, whose prompt
 starts a new session. Within one second, Minion HQ then closes that attach
-terminal. The `Minion HQ` output channel logs each opened and closed session.
+terminal. At the next agent scan, it also ends a Claude tmux session that
+started with `claude attach` and now shows `claude agents`, also after a window
+restart (Simon, 2026-12-22). Its terminal closes with it. A `claude agents`
+that Simon starts himself stays open. The `Minion HQ` output channel logs each
+opened and closed session.
 
 ## Agents at work
 

@@ -61,8 +61,8 @@ test('new thread receives the worktree and handoff, conflicting ownership refuse
 
 test('Continue Next PR reattaches a detached Codex pane that predates its PR', async () => {
   const f = fixture({ thread: id }, undefined,
-    'S\tnew-0000000000000001\t10\t0\t13\tpr-70 other\n' +
-    'S\tnew-0000000000000002\t11\t0\t14\t⠸ pr-7 tools [ready to land] | kylie\n');
+    'S\tnew-0000000000000001\t10\t0\t13\t0\tpr-70 other\n' +
+    'S\tnew-0000000000000002\t11\t0\t14\t0\t⠸ pr-7 tools [ready to land] | kylie\n');
   const provider = new f.StatsViewProvider();
   provider.repos = [repo.repoPath];
   provider.data.set(repo.repoPath, { ...repo, pr: { serial: 7, status: 'ready-to-land', lastAgent: { kind: 'codex' } } });

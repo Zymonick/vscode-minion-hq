@@ -73,16 +73,17 @@ function fixture(t, clock = Date) {
     TerminalExitReason: { Unknown: 0, Shutdown: 1, Process: 2, User: 3, Extension: 4 },
   };
   const env = { ...process.env, HOME: home, PATH: bin };
-  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, readTmuxState, disconnectedServer, recoveryTargets, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
+  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, endLeftTmuxAttaches, readTmuxState, disconnectedServer, recoveryTargets, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
     module: { exports: {} }, Buffer, Date: clock, setTimeout, clearTimeout, setInterval, clearInterval,
     process: Object.assign(Object.create(process), { env }),
     require: (name) => name === 'vscode' ? vscode : require(name),
   });
   const provider = new api.StatsViewProvider();
   provider.data.set(repo, { repoPath: repo, name: 'pr-7', pr: { serial: 7, status: 'wip' } });
-  // tmux list-panes and list-clients output: sessions [name, created, attached, pane pid], clients [name, pid, tty].
+  // tmux list-panes and list-clients output: sessions [name, created, attached, pane pid, 1 when started with `claude attach`],
+  // clients [name, pid, tty].
   const tmuxState = (sessions, clients = []) => fs.writeFileSync(tmuxOut, [
-    ...sessions.map(([name, made, attached, pid]) => `S\t${name}\t${made}\t${attached}\t${pid}`),
+    ...sessions.map(([name, made, attached, pid, start = 0]) => `S\t${name}\t${made}\t${attached}\t${pid}\t${start}\t${name}`),
     ...clients.map(([name, pid, tty = '/dev/pts/0']) => `C\t${name}\t${pid}\t${tty}`)].join('\n') + '\n');
   const tmuxCalls = () => fs.existsSync(tmuxLog) ? fs.readFileSync(tmuxLog, 'utf8').trim().split('\n') : [];
   // A sleeping child process stands in for another claude or a tmux client.
@@ -837,7 +838,7 @@ test('a terminal that opens or starts a command is scanned each second for 15 se
   assert.equal(scans, 19);
 });
 
-test('a new /fork-pr background session of the workspace opens once in a background attach terminal', (t) => {
+test('a new /fork-pr background session of the workspace opens once in a background attach terminal', async (t) => {
   const f = fixture(t);
   const record = (pid, fields) => fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({
     pid, procStart: procStart(process.pid), entrypoint: 'cli', cwd: f.workspace, startedAt: 2000, ...fields }));
@@ -846,7 +847,7 @@ test('a new /fork-pr background session of the workspace opens once in a backgro
   record(1, { kind: 'bg', sessionId: 'aaaaaaaa-0000-4000-8000-000000000000', name: 'x (Branch)' }); // another process start
   record(process.ppid, { kind: 'interactive', sessionId: 'bbbbbbbb-0000-4000-8000-000000000000' });
   // Simon moved this session to the background, or started it in `claude agents`.
-  const own = spawnChild(t, 'attach');
+  const own = await spawnChild(t, 'attach');
   record(own.pid, { kind: 'bg', sessionId: 'cccccccc-0000-4000-8000-000000000000', procStart: procStart(own.pid),
     name: 'pr-1357 invoice [landed] bank proposal details' });
   const attached = new Set();
@@ -863,8 +864,7 @@ test('a new /fork-pr background session of the workspace opens once in a backgro
 
 test('only the old background job with a lost attach terminal opens again, once, after its old attach ends', async t => {
   const f = fixture(t);
-  const old = spawnChild(t, 'attach');
-  await new Promise((resolve) => old.once('spawn', resolve));
+  const old = await spawnChild(t, 'attach');
   const ended = new Promise((resolve) => old.once('exit', (code, signal) => resolve(signal)));
   fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({
     pid: process.pid, procStart: procStart(process.pid), cwd: f.workspace, kind: 'bg', startedAt: 2000,
@@ -883,11 +883,12 @@ test('only the old background job with a lost attach terminal opens again, once,
 
 // A process whose command line is `<node> <word>`, as `claude attach <id>` turns
 // into `claude agents` when Simon types /exit or ←.
-function spawnChild(t, word) {
+async function spawnChild(t, word) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-child-'));
   fs.writeFileSync(path.join(dir, word), 'setTimeout(() => {}, 60000);\n');
   const child = require('node:child_process').spawn(process.execPath, [word], { cwd: dir, stdio: 'ignore' });
   t.after(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve) => child.once('spawn', resolve));
   return child;
 }
 
@@ -896,8 +897,7 @@ test('an attach terminal closes when its view leaves the session for the agent v
   const record = (pid, id) => fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({
     pid, procStart: procStart(pid), entrypoint: 'cli', cwd: f.workspace, startedAt: 2000, kind: 'bg',
     sessionId: id + '-0000-4000-8000-000000000000', jobId: id, name: id + ' (Branch)' }));
-  const viewing = spawnChild(t, 'attach'), left = spawnChild(t, 'agents');
-  await Promise.all([viewing, left].map((c) => new Promise((resolve) => c.once('spawn', resolve))));
+  const viewing = await spawnChild(t, 'attach'), left = await spawnChild(t, 'agents');
   record(viewing.pid, '11111111');
   record(left.pid, '22222222');
   f.attachBackgroundSessions(new Set(), 1000);
@@ -909,4 +909,18 @@ test('an attach terminal closes when its view leaves the session for the agent v
   await f.closeLeftAttachTerminals();
   assert.deepEqual(f.disposed, [byJob('22222222')], 'only the terminal that shows the agent view closes');
   assert.ok(f.logged.includes('claude attach: closed 22222222, its terminal left the session'));
+});
+
+test('a claude tmux session that started with `claude attach` ends when it shows the agent view', async (t) => {
+  const f = fixture(t);
+  const viewing = await spawnChild(t, 'attach'), left = await spawnChild(t, 'agents'), own = await spawnChild(t, 'agents');
+  f.tmuxState([['claude-kylie', 100, 1, viewing.pid, 1], ['claude-kylie-pr1789', 200, 1, left.pid, 1],
+    ['claude-kylie-2', 300, 1, own.pid], ['claude-kylie-3', 400, 1, 0, 1]], [['claude-kylie', 1], ['claude-kylie-pr1789', 2]]);
+  const tmux = await f.readTmuxState('claude');
+  f.endLeftTmuxAttaches(tmux);
+  assert.deepEqual(Array.from(tmux.clients, (c) => c.name), ['claude-kylie'], 'the scan does not attach the ended session again');
+  assert.deepEqual(f.logged, ['claude tmux: ended claude-kylie-pr1789, its `claude attach` left the session'],
+    'an agent view that Simon started himself stays open');
+  for (let i = 0; i < 40 && f.tmuxCalls().length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(f.tmuxCalls().slice(1), ['-L claude kill-session -t =claude-kylie-pr1789']);
 });

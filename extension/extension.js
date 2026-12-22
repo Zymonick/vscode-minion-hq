@@ -3635,14 +3635,15 @@ function restorableSessions({ sessions, clients }, disconnected) {
   });
 }
 
-// The tmux sessions of a socket with their pane process, and the
-// clients that show them. Without tmux or its server, both lists are empty.
+// The tmux sessions of a socket with their pane process, their title and
+// whether they started with `claude attach`, and the clients that show them.
+// Without tmux or its server, both lists are empty.
 function readTmuxState(socket) {
   const tmux = agentExecutable('tmux');
   if (!tmux) return Promise.resolve(NO_TMUX);
-  const title = socket === CODEX_SOCKET ? '\t#{pane_title}' : '';
   const args = ['-L', socket, 'list-panes', '-a', '-F',
-    'S\t#{session_name}\t#{session_created}\t#{session_attached}\t#{pane_pid}' + title,
+    'S\t#{session_name}\t#{session_created}\t#{session_attached}\t#{pane_pid}'
+      + '\t#{m:*claude attach *,#{pane_start_command}}\t#{pane_title}',
     ';', 'list-clients', '-F', 'C\t#{session_name}\t#{client_pid}\t#{client_tty}'];
   return new Promise((resolve) => cp.execFile(tmux, args, { env: process.env, timeout: 3000 }, (err, stdout) => {
     const state = { sessions: [], clients: [] };
@@ -3650,7 +3651,7 @@ function readTmuxState(socket) {
       const [kind, name, ...f] = line.split('\t');
       if (kind === 'S' && !state.sessions.some((s) => s.name === name)) {
         state.sessions.push({ name, created: +f[0], attached: +f[1], pid: +f[2],
-          ...(title ? { title: f.slice(3).join('\t') } : {}) });
+          attach: f[3] === '1', title: f.slice(4).join('\t') });
       } else if (kind === 'C') state.clients.push({ name, pid: +f[0], tty: f[1] });
     }
     resolve(state);
@@ -3772,14 +3773,19 @@ async function mapTmuxTerminals(tmux) {
   }
 }
 
+function endClaudeTmux(name, reason) {
+  const tmux = agentExecutable('tmux');
+  if (!tmux) return;
+  cp.execFile(tmux, ['-L', 'claude', 'kill-session', '-t', '=' + name], { env: process.env }, () => {});
+  log(`claude tmux: ended ${name}, ${reason}`);
+}
+
 // Closing a terminal yourself ends the claude tmux session it shows. A window
 // that closes or opens another folder leaves the session running.
 function closeClaudeTmux(terminal) {
   const name = tmuxTerminals.get(terminal);
-  const tmux = agentExecutable('tmux');
-  if (!name || !tmux || !vscode.TerminalExitReason || terminal.exitStatus?.reason !== vscode.TerminalExitReason.User) return;
-  cp.execFile(tmux, ['-L', 'claude', 'kill-session', '-t', '=' + name], { env: process.env }, () => {});
-  log(`claude tmux: ended ${name}, its terminal was closed`);
+  if (!name || !vscode.TerminalExitReason || terminal.exitStatus?.reason !== vscode.TerminalExitReason.User) return;
+  endClaudeTmux(name, 'its terminal was closed');
 }
 
 // The interactive Claude CLI session whose process is pid, from Claude's session record.
@@ -4073,6 +4079,11 @@ function attachBackgroundSessions(attached, since, recover) {
   }
 }
 
+// Whether process pid is `claude agents`.
+function showsAgentView(pid) {
+  try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')[1] === 'agents'; } catch { return false; }
+}
+
 // `/exit` or ← in `claude attach` leaves the session running in the background
 // and turns the process into `claude agents`, whose prompt starts a new session
 // with what Simon types. Its terminal closes then, as the terminal of an ended
@@ -4083,14 +4094,22 @@ async function closeLeftAttachTerminals() {
       attachTerminals.delete(terminal);
       continue;
     }
-    const pid = await terminal.processId;
-    let args;
-    try { args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); } catch { continue; }
-    if (args[1] !== 'agents') continue;
+    if (!showsAgentView(await terminal.processId)) continue;
     attachTerminals.delete(terminal);
     terminalTrace?.write('dispose', terminal, { source: 'claude.left-attach' });
     terminal.dispose();
     log(`claude attach: closed ${terminal.creationOptions.shellArgs[1]}, its terminal left the session`);
+  }
+}
+
+// The same for a claude tmux session, whose terminal runs a tmux client, so the
+// pane process decides. Without its clients in the state, the scan does not
+// attach the ended session again.
+function endLeftTmuxAttaches(tmux) {
+  for (const s of tmux.sessions) {
+    if (!s.attach || !showsAgentView(s.pid)) continue;
+    endClaudeTmux(s.name, 'its `claude attach` left the session');
+    tmux.clients = tmux.clients.filter((c) => c.name !== s.name);
   }
 }
 
@@ -5285,6 +5304,7 @@ function activate(context) {
     recording = true;
     try {
       const tmux = await readTmuxState('claude');
+      endLeftTmuxAttaches(tmux);
       await mapTmuxTerminals(tmux);
       const stored = readRestoreRecord(), recorded = stored || [];
       const shown = await claudeTerminalSessions(tmux);

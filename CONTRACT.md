@@ -586,7 +586,8 @@ active terminal closes, Minion HQ shows the idle terminal of the next row
 below and gives it focus, or of the nearest row above when no row below has
 one, in place of VS Code's next terminal in its own tab order. When no row has
 an idle terminal, it shows the terminal of the next row below, or of the
-nearest row above.
+nearest row above. It never shows a postponed terminal row or a terminal of a
+postponed PR. When only such terminals remain, VS Code's choice stays.
 
 A terminal's label is its name, or the name of its process when the name is
 empty, and its folder is the folder its process runs in, read from `/proc`. A

@@ -4885,17 +4885,19 @@ class TerminalList {
   // When the active terminal closes, VS Code shows the next terminal in its
   // own tab order; Minion HQ shows the idle terminal of the next row below
   // instead, or of the nearest row above when no row below has one, and the
-  // next row's terminal when no row has an idle one. VS Code can report its
-  // own choice of active terminal just before the close.
-  closed(terminal) {
+  // next row's terminal when no row has an idle one. Postponed rows do not
+  // count. VS Code can report its own choice of active terminal just before
+  // the close.
+  closed(terminal, provider) {
     const left = this.left && this.left.terminal === terminal && Date.now() - this.left.at < CLOSE_SWITCH_MS;
     if (vscode.window.activeTerminal !== terminal && !left) return;
     const at = this.order.indexOf(this.ids.get(terminal));
     if (at < 0) return;
     this.withPanes(() => {
+      const lookup = provider.terminalLookup();
       const all = userTerminals();
       const row = (key) => all.find((t) => t !== terminal && this.ids.get(t) === key);
-      const rows = [...this.order.slice(at + 1), ...this.order.slice(0, at).reverse()].map(row).filter(Boolean);
+      const rows = [...this.order.slice(at + 1), ...this.order.slice(0, at).reverse()].map(row).filter((t) => t && !lookup(t).postponed);
       const next = rows.find((t) => this.idle(t)) || rows[0];
       if (next) showTerminal(next, 'after-close');
     });
@@ -5094,7 +5096,7 @@ function registerTerminals(context, provider) {
       const exit = t.exitStatus;
       terminalTrace.write('close', t, { reason: vscode.TerminalExitReason?.[exit?.reason] ?? exit?.reason, code: exit?.code });
       deploymentWaits.delete(t.creationOptions?.env?.MINION_HQ_CODEX);
-      terminalList.closed(t);
+      terminalList.closed(t, provider);
       provider.pushTerminals();
     }),
     vscode.window.onDidChangeActiveTerminal(t => {

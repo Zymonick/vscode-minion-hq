@@ -220,7 +220,7 @@ test('when the active terminal closes, the terminal of the next row below shows,
   const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((n) => f.terminal(n));
   f.vscode.window.terminals.push(a, b, c, d, e);
   f.list.order = [c, a, b, d].map((t) => f.list.track(t));
-  const close = (t) => { f.vscode.window.terminals.splice(f.vscode.window.terminals.indexOf(t), 1); f.list.closed(t); };
+  const close = (t) => { f.vscode.window.terminals.splice(f.vscode.window.terminals.indexOf(t), 1); f.list.closed(t, f.provider); };
   f.vscode.window.activeTerminal = a;
   close(a);
   assert.deepEqual(f.shown, ['b'], 'the row below, not the next tab in opening order');
@@ -242,12 +242,29 @@ test('when the active terminal closes, the next idle row shows, and the next row
   const [a, b, c, d] = ['✳ a', '◐ b', '⏳ c', '✳ d'].map((n) => f.terminal(n));
   f.vscode.window.terminals.push(a, b, c, d);
   f.list.order = [a, b, c, d].map((t) => f.list.track(t));
-  const close = (t) => { f.vscode.window.terminals.splice(f.vscode.window.terminals.indexOf(t), 1); f.list.closed(t); };
+  const close = (t) => { f.vscode.window.terminals.splice(f.vscode.window.terminals.indexOf(t), 1); f.list.closed(t, f.provider); };
   f.vscode.window.activeTerminal = a;
   close(a);
   assert.deepEqual(f.shown, ['✳ d'], 'below the closed row, past a busy and a waiting row');
   close(d);
   assert.deepEqual(f.shown, ['✳ d', '⏳ c'], 'no idle row left: the nearest row above');
+});
+
+test('when the active terminal closes, no postponed terminal shows, also when only a busy row is left', async () => {
+  const f = fixture();
+  const [a, b, shell, pr] = ['✳ a', '✳ b', 'bash', '✳ pr-7'].map((n) => f.terminal(n));
+  f.vscode.window.terminals.push(a, b, shell, pr);
+  f.provider.store = { get: () => undefined };
+  f.list.order = [a, b, shell, pr].map((t) => f.list.track(t));
+  f.provider.data.set('/w/pr-7', { repoPath: '/w/pr-7', pr: { serial: 7 }, postponed: true });
+  await f.provider.postponeTerminal(f.list.key(shell), true);
+  const close = (t) => { f.vscode.window.terminals.splice(f.vscode.window.terminals.indexOf(t), 1); f.list.closed(t, f.provider); };
+  a.name = '◐ a';
+  f.vscode.window.activeTerminal = b;
+  close(b);
+  assert.deepEqual(f.shown, ['◐ a'], 'the busy row above, not the idle postponed rows below');
+  close(a);
+  assert.deepEqual(f.shown, ['◐ a'], 'only postponed terminals left: no choice of Minion HQ');
 });
 
 test('the manifest has no Terminals view, keeps the cycling keys, the new-session and continue keys and Shift+Enter, and hides the terminal tab list', () => {

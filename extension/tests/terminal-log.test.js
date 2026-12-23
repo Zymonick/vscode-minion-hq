@@ -37,7 +37,7 @@ function fixture() {
     agentExecutable = name => name;
     lookupCodex = async () => '${thread}';
     readTmuxState = async () => ({ sessions: [{ name: 'new-abcdef0123456789', attached: 0 }], clients: [] });
-    ({ registerTerminals, TerminalList, StatsViewProvider, openCodex, restoreCodex, attachTerminal });
+    ({ registerTerminals, TerminalList, StatsViewProvider, openCodex, restoreCodex, claudeTerminal });
   `, { module: { exports: {} }, process, Buffer, require: n => n === 'vscode' ? vscode : require(n) });
   const provider = new api.StatsViewProvider();
   provider.terminalList = new api.TerminalList();
@@ -216,7 +216,7 @@ test('Claude bindings and background attaches stay distinct from untagged comman
   const run = f.commands.get(binding.command);
   run(binding.args);
   run();
-  f.attachTerminal({ cwd: '/private', jobId: 'private' }, 'claude');
+  f.claudeTerminal('/private', ['attach', 'private'], undefined, 'claude.background');
   assert.deepEqual(f.by('create').map(e => e.source), ['claude.new.binding', 'claude.new.command', 'claude.background']);
   assert.equal(f.by('show').length, 2);
   assert.doesNotMatch(JSON.stringify(f.events), /private/);

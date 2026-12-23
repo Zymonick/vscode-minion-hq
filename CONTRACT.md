@@ -409,9 +409,9 @@ changes do not open duplicate terminals:
   Liveness comes from Claude's session record with a matching process start
   time.
 - A running [background session](#background-claude-sessions), such as a
-  `/fork-pr` fork whose attach terminal closed, focuses the window's open
-  `claude attach <job id>` terminal of that session, or else opens one in a
-  new terminal of the PR.
+  `/fork-pr` fork whose attach terminal closed, focuses the terminal whose tmux
+  session shows it with `claude attach <job id>`, attaches that tmux session, or
+  else opens one in a new terminal of the PR.
 - Without a session, a click starts `claude` in the PR worktree with a briefing
   prompt: read `docs/PR_N/handoff.md` (else `spec_short.md` and `prompts.md`)
   and the PR's `scripts/ci status`. When the PR is blocked, the status names
@@ -464,6 +464,9 @@ Claude sessions at their tab places:
   generations below it. Each entry keeps the session id and the folder the
   session started in. The id comes from Claude's session record with a
   matching process start time. Entries keep their order; new ones come last.
+  A `claude attach` gives its [background session](#background-claude-sessions),
+  recorded with its job id, also when its PR has landed or is deployed
+  (Simon, 2026-12-23).
   The sessions that the window's terminals show then take their places in the
   record in terminal order: the order in which the terminals opened. VS Code
   tells extensions nothing about a tab moved by hand.
@@ -472,7 +475,9 @@ Claude sessions at their tab places:
 - For 15 seconds after a terminal opens or a command starts in a terminal, the
   scan runs each second on one timer, so a session started shortly before the
   window closes is recorded.
-- A recorded session leaves the record after 30 seconds without its process.
+- A recorded session leaves the record after 30 seconds without its process,
+  a background session after 30 seconds without its `claude attach`: Simon typed
+  `/exit` or closed its terminal.
   A closing window ends the extension host first, so its sessions stay recorded.
 - At activation, the first window of the host restores. A window that
   activates within 10 seconds while that window's extension host runs does
@@ -489,7 +494,10 @@ Claude sessions at their tab places:
   and a local command finish a turn. Claude's own notes, such as «No response
   requested.» after a resume without a prompt, and subagent and meta entries
   are no message. A session that runs elsewhere, or
-  one without its transcript, does neither. Then each other tmux session of
+  one without its transcript, does neither. A background session whose
+  `claude attach` ended, as after a restart of the server, opens in
+  `claude attach` again, unless its job was removed. It starts with its last
+  reply and runs no turn. Then each other tmux session of
   the socket that no client shows is attached, in start order. No terminal
   takes focus.
 - After a VS Code update, a disconnected server can keep its terminal
@@ -711,26 +719,25 @@ Shift. In a plain shell, the key does nothing.
 `claude --bg`, as `/fork-pr` runs it, starts a Claude session without a
 terminal. The agent scan opens each such session that starts in a workspace
 folder after the window activates in a new terminal, which runs
-`claude attach <job id>` in the session's folder. The terminal opens in the
+`claude attach <job id>` in the session's folder. That command runs in its own
+tmux session `claude-attach-<job id>` of the socket `claude`, so it goes on when
+the window closes: Claude stops a background session about an hour after its
+last `claude attach` ended. A second `claude attach <job id>` shows the same
+tmux session. A background session has one screen size for all its attach
+clients, so a second one of another width breaks its lines. The terminal opens in the
 background: the focus and the visible terminal stay, because a fork can start
 while Simon reads or types in another terminal. The Minion HQ rows list it. Only a session whose name
 ends with ` (Branch)` opens: Kylie's `scripts/fork-session` gives each fork
 that name until the fork creates its PR. A session that Simon moved to the
 background, as with «Move to background and exit» of `/exit`, or started in
 `claude agents`, stays detached. Each session opens once per
-window. A session that started earlier stays detached unless only a
-[disconnected VS Code server](#claude-session-restore) still has its
-`claude attach` terminal. Then Minion HQ ends that old `claude attach` with
-SIGHUP before it opens the new one. A background session has one screen size
-for all its clients, so a second client of another width breaks its lines.
-The old client also makes each reload open the session again, even after
-`/exit`. A session whose process start time does not
+window. A session that started earlier opens only by the
+[restore](#claude-session-restore). A session whose process start time does not
 match its record always stays detached. `/exit` or ← in `claude attach` keeps the
 session running and turns the process into `claude agents`, whose prompt
-starts a new session. Within one second, Minion HQ then closes that attach
-terminal. At the next agent scan, it also ends a Claude tmux session that
-started with `claude attach` and now shows `claude agents`, also after a window
-restart (Simon, 2026-12-22). Its terminal closes with it. A `claude agents`
+starts a new session. Within one second, Minion HQ then ends the Claude tmux
+session that started with `claude attach`, also after a window restart
+(Simon, 2026-12-22). Its terminal closes with it. A `claude agents`
 that Simon starts himself stays open. The `Minion HQ` output channel logs each
 opened and closed session.
 

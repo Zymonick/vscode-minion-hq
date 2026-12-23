@@ -2298,7 +2298,7 @@ function codexWait(cmd, environ, worktrees = path.dirname(CI_DIR)) {
 }
 
 // The claude and codex processes of the machine.
-function agentProcesses(waits, startup) {
+function agentProcesses(waits, hosts) {
   const candidates = [];
   let pids = [];
   try { pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch { return candidates; }
@@ -2311,7 +2311,7 @@ function agentProcesses(waits, startup) {
     } catch { continue; }
     if (!cmd.length) continue;
     const exe = path.basename(cmd[0]);
-    if (startup && exe === 'node' && cmd.includes('--type=ptyHost')) startup.hosts.set(+pid, cmd);
+    if (hosts && exe === 'node' && cmd.includes('--type=ptyHost')) hosts.set(+pid, cmd);
     let kind = null;
     // A background session renames its process, such as to `claude bg-spare`.
     if (/^claude(?: |$)/.test(exe) || cmd[0].includes('native-binary/claude')) kind = 'claude';
@@ -2323,7 +2323,6 @@ function agentProcesses(waits, startup) {
       }
       continue;
     }
-    if (startup && kind === 'claude' && cmd[1] === 'attach' && cmd[2]) startup.jobs.push({ pid: +pid, ppid, job: cmd[2] });
     candidates.push({ pid: +pid, ppid, kind, cwd, start, server: cmd.includes('app-server') });
   }
   return candidates;
@@ -3481,19 +3480,12 @@ async function openClaude(repo, source = 'claude.pr') {
   if (own) return showTerminal(own, source);
   const session = claudeSessionForPr(repo.repoPath, repo.pr.serial);
   const record = session && claudeSessionRecord(session.id);
-  // A background session, such as a /fork-pr fork whose attach terminal closed.
-  if (record?.kind === 'bg') {
-    const job = attachJob(record);
-    const open = vscode.window.terminals.find((t) => !t.exitStatus
-      && t.creationOptions?.shellArgs?.[0] === 'attach' && t.creationOptions.shellArgs[1] === job);
-    if (open) return showTerminal(open, source);
-    const claude = agentExecutable('claude');
-    if (!claude) throw new Error('the claude CLI is not on PATH or in ~/.local/bin');
-    return showTerminal(attachTerminal(record, claude, { MINION_HQ_CLAUDE_PR: repo.repoPath }, source), source);
-  }
-  const pid = record?.pid;
+  const tmux = await readTmuxState('claude');
+  // A background session, such as a /fork-pr fork, runs without a terminal:
+  // the `claude attach` in tmux that shows it stands for it.
+  const job = record?.kind === 'bg' && attachJob(record);
+  const pid = job ? tmux.sessions.find((s) => paneSession(s)?.id === session.id)?.pid : record?.pid;
   if (pid) {
-    const tmux = await readTmuxState('claude');
     const running = await terminalRunning(pid, tmux);
     if (running) return showTerminal(running, source);
     const pane = tmux.sessions.find((s) => s.pid === pid);
@@ -3511,7 +3503,7 @@ async function openClaude(repo, source = 'claude.pr') {
   // A fixed VS Code terminal name hides Claude's live title, whose ◐/◑ prefix
   // marks a working session and ✳ one that is idle or waiting for input.
   const readyShortcut = repo.pr.status === 'ready-to-land' && source.startsWith('claude.next.');
-  const args = session ? ['--resume', session.id] : [];
+  const args = job ? ['attach', job] : session ? ['--resume', session.id] : [];
   if (!session && !readyShortcut) args.push(briefingPrompt(repo.pr.serial));
   const terminal = claudeTerminal(session ? session.cwd : repo.repoPath, args,
     { MINION_HQ_CLAUDE_PR: repo.repoPath }, source);
@@ -3616,13 +3608,9 @@ function serverLeft(logs) {
   } catch { return false; }
 }
 
-function recoveryTargets(startup, current) {
-  const disconnected = new Set();
-  for (const [pid, cmd] of startup.hosts) if (disconnectedServer(cmd, current)) disconnected.add(pid);
-  const jobs = Map.groupBy(startup.jobs, c => c.job);
-  for (const c of startup.jobs) if (!disconnected.has(c.ppid)) jobs.delete(c.job);
-  for (const t of attachTerminals) jobs.delete(t.creationOptions.shellArgs[1]);
-  return { disconnected, jobs };
+// The terminal hosts, by pid, whose VS Code server is of another build and has no window.
+function disconnectedHosts(hosts, current) {
+  return new Set([...hosts].filter(([, cmd]) => disconnectedServer(cmd, current)).map(([pid]) => pid));
 }
 
 function restorableSessions({ sessions, clients }, disconnected) {
@@ -3720,7 +3708,7 @@ function openShellTerminals(watch = SHELL_RECONNECT_MS, every = SHELL_RECONNECT_
 // decides where the session runs.
 function claudeTerminal(cwd, args, env, source = 'claude.restore') {
   const line = ['claude', ...args].map((a) => /^[\w.-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`).join(' ');
-  return createTerminal(source, args[0] === '--resume' ? 'resume' : 'start',
+  return createTerminal(source, { '--resume': 'resume', attach: 'attach' }[args[0]] || 'start',
     { cwd, ...(env && { env }), shellPath: '/bin/bash', shellArgs: ['-ic', line] });
 }
 
@@ -3824,16 +3812,19 @@ function attachedSession(pid) {
       let meta;
       try { meta = JSON.parse(fs.readFileSync(path.join(dir, name))); } catch { continue; }
       const session = meta.kind === 'bg' && attachJob(meta) === job && claudeRecord(meta.pid);
-      if (session) return session;
+      if (session) return { ...session, job };
     }
   } catch { /* the process has exited, or Claude has no session records */ }
   return null;
 }
 
+// The Claude session of a claude tmux session; a `claude attach` gives its background session.
+const paneSession = (s) => claudeRecord(s.pid) || (s.attach ? attachedSession(s.pid) : null);
+
 // The Claude sessions that this window's terminals show, in terminal order: the
 // claude tmux session that a terminal attaches, or claude below its process. A
-// background session that a terminal attaches gives only its model: it keeps
-// running without the window, so it is no session to restore.
+// background session that a terminal attaches also has its job id: Claude stops
+// it after an hour that no `claude attach` shows it.
 async function claudeTerminalSessions(tmux = NO_TMUX) {
   const sessions = [];
   for (const terminal of vscode.window.terminals) {
@@ -3846,7 +3837,8 @@ async function claudeTerminalSessions(tmux = NO_TMUX) {
     const background = pid && !session && attachedSession(pid);
     if (background) backgroundSessions.set(terminal, background);
     else backgroundSessions.delete(terminal);
-    if (session && !sessions.some((s) => s.id === session.id)) sessions.push(session);
+    const shown = session || background;
+    if (shown && !sessions.some((s) => s.id === shown.id)) sessions.push(shown);
   }
   return sessions;
 }
@@ -3856,7 +3848,7 @@ async function claudeTerminalSessions(tmux = NO_TMUX) {
 function claudeSessions(tmux, shown) {
   const sessions = [];
   const add = (session) => { if (session && !sessions.some((s) => s.id === session.id)) sessions.push(session); };
-  [...tmux.sessions].sort((a, b) => a.created - b.created).forEach((s) => add(claudeRecord(s.pid)));
+  [...tmux.sessions].sort((a, b) => a.created - b.created).forEach((s) => add(paneSession(s)));
   shown.forEach(add);
   return sessions;
 }
@@ -3877,7 +3869,9 @@ function nextRestoreRecord(recorded, live, absent, now, shown = []) {
     return false;
   });
   const added = live.filter((s) => !kept.some((k) => k.id === s.id));
-  const next = [...kept, ...added].map(({ id, cwd }) => ({ id, cwd }));
+  // A session that Simon resumed outside the background has no job any more.
+  const next = [...kept.map((k) => live.find((s) => s.id === k.id) || k), ...added]
+    .map(({ id, cwd, job }) => ({ id, cwd, ...(job && { job }) }));
   const order = shown.map((s) => next.find((n) => n.id === s.id)).filter(Boolean);
   const slots = next.flatMap((s, i) => order.includes(s) ? [i] : []);
   slots.forEach((slot, k) => { next[slot] = order[k]; });
@@ -4016,14 +4010,15 @@ function sessionModel(session) {
 
 // In record order, attach available sessions outside restored terminals
 // (marked), including those on a disconnected build. A session that no longer
-// runs resumes in its folder, with continue when its last turn did not finish.
+// runs resumes in its folder, with continue when its last turn did not finish;
+// a background session opens in `claude attach`, which starts it when it was stopped.
 // Then the other such tmux sessions are attached,
 // in start order. No terminal takes focus.
 function restoreClaudeSessions(recorded, tmux, marked = new Set(), disconnected) {
   const available = new Set(restorableSessions(tmux, disconnected).filter(s => !marked.has(s.name)));
   const panes = new Map();
   for (const s of tmux.sessions) {
-    const session = claudeRecord(s.pid);
+    const session = paneSession(s);
     if (session) panes.set(session.id, s);
   }
   const attach = (s) => {
@@ -4031,23 +4026,22 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set(), disconnected)
     attachClaudeTmux(s.name);
     log(`claude restore: attached ${s.name}`);
   };
-  const projects = path.join(process.env.HOME || '', '.claude', 'projects');
   for (const session of recorded) {
-    const pane = panes.get(session.id);
+    const { job } = session, pane = panes.get(session.id);
     if (available.has(pane)) {
       attach(pane);
       continue;
     }
-    const transcript = path.join(projects, session.cwd.replace(/[^a-zA-Z0-9]/g, '-'), session.id + '.jsonl');
-    const kept = pane || claudeSessionRecord(session.id) ? 'it runs already'
-      : !fs.existsSync(transcript) ? 'its transcript is gone'
+    const saved = job ? path.join(process.env.HOME || '', '.claude', 'jobs', job) : claudeTranscript(session);
+    const kept = pane || (!job && claudeSessionRecord(session.id)) ? 'it runs already'
+      : !fs.existsSync(saved) ? `its ${job ? 'job' : 'transcript'} is gone`
         : !agentExecutable('claude') && 'the claude CLI is not on PATH or in ~/.local/bin';
     if (kept) {
       log(`claude restore: ${session.id} not resumed, ${kept}`);
       continue;
     }
-    const unfinished = claudeTurnUnfinished(transcript);
-    claudeTerminal(session.cwd, ['--resume', session.id, ...(unfinished ? ['continue'] : [])]);
+    const unfinished = !job && claudeTurnUnfinished(saved);
+    claudeTerminal(session.cwd, job ? ['attach', job] : ['--resume', session.id, ...(unfinished ? ['continue'] : [])]);
     log(`claude restore: resumed ${session.id} in ${session.cwd}${unfinished ? ' with continue, its last turn did not finish' : ''}`);
   }
   const rest = [...available].sort((a, b) => a.created - b.created);
@@ -4058,28 +4052,20 @@ function restoreClaudeSessions(recorded, tmux, marked = new Set(), disconnected)
 // ── Background Claude sessions ──────────────────────────────────────────────
 // `claude --bg` (/fork-pr) starts a session without a terminal. Each one that
 // starts in a workspace folder after the window activates opens once, in a new
-// terminal that runs `claude attach <job id>` in the session's folder. The
+// terminal that runs `claude attach <job id>` in the session's folder. Like an
+// interactive session, it runs in tmux and outlives the window: Claude stops a
+// background session after an hour that no `claude attach` shows it. The
 // terminal stays in the background: a fork can start while Simon reads or types
 // in another terminal, so neither the focus nor the visible terminal changes.
-// Except for an existing attach on a disconnected build, only a /fork-pr
-// session opens. Such an old attach ends first. Kylie's scripts/fork-session names it with
+// Only a /fork-pr session opens. Kylie's scripts/fork-session names it with
 // FORK_NAME_SUFFIX until it creates its PR. A session that Simon moved to the
 // background or started in `claude agents` already has his attention there.
 const FORK_NAME_SUFFIX = ' (Branch)';
-const attachTerminals = new Set(); // the attach terminals that this window opened
 
 // The id that `claude attach` takes for a background session's record.
 const attachJob = (meta) => meta.jobId || meta.sessionId.slice(0, 8);
 
-// A terminal in the session's folder that runs `claude attach <job id>`.
-function attachTerminal(meta, claude, env, source = 'claude.background') {
-  const terminal = createTerminal(source, 'attach', { cwd: meta.cwd, shellPath: claude, shellArgs: ['attach', attachJob(meta)],
-    ...(env ? { env } : {}) });
-  attachTerminals.add(terminal);
-  return terminal;
-}
-
-function attachBackgroundSessions(attached, since, recover) {
+function attachBackgroundSessions(attached, since) {
   const dir = path.join(process.env.HOME || '', '.claude', 'sessions');
   const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
   let names;
@@ -4089,18 +4075,13 @@ function attachBackgroundSessions(attached, since, recover) {
     try {
       meta = JSON.parse(fs.readFileSync(path.join(dir, name)));
       if (meta.kind !== 'bg' || attached.has(meta.sessionId)) continue;
-      if (!recover?.has(attachJob(meta))
-        && !(meta.startedAt >= since && typeof meta.name === 'string' && meta.name.endsWith(FORK_NAME_SUFFIX))) continue;
+      if (!(meta.startedAt >= since && typeof meta.name === 'string' && meta.name.endsWith(FORK_NAME_SUFFIX))) continue;
       if (!folders.some((f) => meta.cwd === f || meta.cwd.startsWith(f + path.sep))) continue;
       if (procStat(meta.pid).start !== String(meta.procStart)) continue;
     } catch { continue; /* not a session record, or its process has exited */ }
-    const claude = agentExecutable('claude');
-    if (!claude) return log('claude attach: the claude CLI is not on PATH or in ~/.local/bin');
+    if (!agentExecutable('claude')) return log('claude attach: the claude CLI is not on PATH or in ~/.local/bin');
     attached.add(meta.sessionId);
-    for (const { pid } of recover?.get(attachJob(meta)) || []) {
-      try { process.kill(pid, 'SIGHUP'); } catch { /* already ended */ }
-    }
-    attachTerminal(meta, claude);
+    claudeTerminal(meta.cwd, ['attach', attachJob(meta)], undefined, 'claude.background');
     log(`claude attach: opened ${attachJob(meta)} in ${meta.cwd}`);
   }
 }
@@ -4112,29 +4093,13 @@ function showsAgentView(pid) {
 
 // `/exit` or ← in `claude attach` leaves the session running in the background
 // and turns the process into `claude agents`, whose prompt starts a new session
-// with what Simon types. Its terminal closes then, as the terminal of an ended
-// interactive session does.
-async function closeLeftAttachTerminals() {
-  for (const terminal of attachTerminals) {
-    if (terminal.exitStatus) {
-      attachTerminals.delete(terminal);
-      continue;
-    }
-    if (!showsAgentView(await terminal.processId)) continue;
-    attachTerminals.delete(terminal);
-    terminalTrace?.write('dispose', terminal, { source: 'claude.left-attach' });
-    terminal.dispose();
-    log(`claude attach: closed ${terminal.creationOptions.shellArgs[1]}, its terminal left the session`);
-  }
-}
-
-// The same for a claude tmux session, whose terminal runs a tmux client, so the
-// pane process decides. Without its clients in the state, the scan does not
-// attach the ended session again.
+// with what Simon types. Its tmux session ends then, so its terminal closes as
+// the terminal of an ended interactive session does. Without it in the state,
+// the scan does not attach the ended session again.
 function endLeftTmuxAttaches(tmux) {
-  for (const s of tmux.sessions) {
-    if (!s.attach || !showsAgentView(s.pid)) continue;
+  for (const s of tmux.sessions.filter((s) => s.attach && showsAgentView(s.pid))) {
     endClaudeTmux(s.name, 'its `claude attach` left the session');
+    tmux.sessions = tmux.sessions.filter((other) => other !== s);
     tmux.clients = tmux.clients.filter((c) => c.name !== s.name);
   }
 }
@@ -5312,27 +5277,26 @@ function activate(context) {
 
   // Until a scan writes the host's record, the record of this workspace stands in.
   const restore = readRestoreRecord() || context.workspaceState.get(RESTORE_KEY, []);
-  const startup = claimRestore() ? { hosts: new Map(), jobs: [] } : null;
-  if (startup) {
+  const hosts = claimRestore() ? new Map() : null;
+  if (hosts) {
     terminalsSettled().then(async () => {
       const tmux = await readTmuxState('claude');
       const marked = await markedTmuxSessions();
       for (const name of marked) log(`claude restore: ${name} is in a terminal that VS Code restored`);
       openShellTerminals();
-      const { disconnected, jobs } = recoveryTargets(startup);
+      const disconnected = disconnectedHosts(hosts);
       restoreClaudeSessions(restore, tmux, marked, disconnected);
       restoreCodex(disconnected).catch(e => log('Codex restore: ' + e.message));
-      if (jobs.size) attachBackgroundSessions(attached, activated, jobs);
     });
   } else log('claude restore: another window restores');
   const attached = new Set(), activated = Date.now();
   const absent = new Map();
-  let recording = false;
+  let recording = false, tmux = NO_TMUX;
   const recordClaudeSessions = async () => {
     if (recording) return;
     recording = true;
     try {
-      const tmux = await readTmuxState('claude');
+      tmux = await readTmuxState('claude');
       endLeftTmuxAttaches(tmux);
       await mapTmuxTerminals(tmux);
       const stored = readRestoreRecord(), recorded = stored || [];
@@ -5350,15 +5314,15 @@ function activate(context) {
     }
   };
 
-  const scanProcesses = (startup) => {
+  const scanProcesses = (hosts) => {
     const waits = [];
-    const procs = agentProcesses(waits, startup);
+    const procs = agentProcesses(waits, hosts);
     provider.refreshQueue(procs);
     const logs = codexLogs(procs);
     prompts.loaded(procs, logs, waits);
     return { procs, logs };
   };
-  scanProcesses(startup);
+  scanProcesses(hosts);
   const agentPoll = setInterval(() => {
     const { procs, logs } = scanProcesses();
     const a = scanAgents(provider.repos, procs, logs, provider.terminalList?.panes);
@@ -5372,7 +5336,7 @@ function activate(context) {
   }, 7000);
   context.subscriptions.push({ dispose: () => clearInterval(agentPoll) });
   // Each second, so that a terminal closes before Simon types into the agent view.
-  const attachPoll = setInterval(() => { if (attachTerminals.size) closeLeftAttachTerminals(); }, 1000);
+  const attachPoll = setInterval(() => endLeftTmuxAttaches(tmux), 1000);
   context.subscriptions.push({ dispose: () => clearInterval(attachPoll) });
   // A terminal that opens, or a command that starts in one, may be claude.
   const watch = claudeSessionWatch(recordClaudeSessions);

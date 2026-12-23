@@ -73,7 +73,7 @@ function fixture(t, clock = Date) {
     TerminalExitReason: { Unknown: 0, Shutdown: 1, Process: 2, User: 3, Extension: 4 },
   };
   const env = { ...process.env, HOME: home, PATH: bin };
-  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, closeLeftAttachTerminals, endLeftTmuxAttaches, readTmuxState, disconnectedServer, recoveryTargets, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
+  const api = vm.runInNewContext(source + '\n({ StatsViewProvider, TerminalList, getHtml, claudeTerminalSessions, claudeSessions, nextRestoreRecord, restoreClaudeSessions, markedTmuxSessions, terminalsSettled, openShellTerminals, claudeSessionWatch, attachBackgroundSessions, endLeftTmuxAttaches, readTmuxState, disconnectedServer, disconnectedHosts, claimRestore, readRestoreRecord, writeRestoreRecord, mapTmuxTerminals, closeClaudeTmux, newClaudeSession, terminalModel });', {
     module: { exports: {} }, Buffer, Date: clock, setTimeout, clearTimeout, setInterval, clearInterval,
     process: Object.assign(Object.create(process), { env }),
     require: (name) => name === 'vscode' ? vscode : require(name),
@@ -174,8 +174,8 @@ test("a /fork-pr fork whose transcript starts in its parent's folder resumes or 
   fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: id,
     cwd: f.repo, procStart: procStart(process.pid), entrypoint: 'cli', kind: 'bg' }));
   await f.click();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.repo, shellPath: f.claude,
-    shellArgs: ['attach', 'bac761a9'], env: { MINION_HQ_CLAUDE_PR: f.repo } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.repo, env: { MINION_HQ_CLAUDE_PR: f.repo },
+    shellPath: '/bin/bash', shellArgs: ['-ic', 'claude attach bac761a9'] }]);
 });
 
 test('without a Claude session, a new one starts in the worktree with the briefing prompt', async (t) => {
@@ -262,8 +262,8 @@ test('Continue Next PR attaches an idle background session without a terminal, n
   assert.equal(f.created.length, 0, 'a session works, or the Codex command leaves the PR to its Claude session');
   assert.equal(f.infos.length, 3);
   await f.provider.continueNextPr();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.workspace, shellPath: f.claude,
-    shellArgs: ['attach', 'f5f95938'], env: { MINION_HQ_CLAUDE_PR: f.repo } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.workspace, env: { MINION_HQ_CLAUDE_PR: f.repo },
+    shellPath: '/bin/bash', shellArgs: ['-ic', 'claude attach f5f95938'] }]);
   f.terminals.push(...f.made);
   await f.provider.continueNextPr();
   assert.equal(f.created.length, 1, 'its open terminal excludes the PR');
@@ -330,18 +330,26 @@ test('a background PR session opens in a claude attach terminal of the PR, or it
   f.session(id, 'pr-7 invoice [ready to land] invoice export refactor');
   fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: id,
     cwd: f.workspace, procStart: procStart(process.pid), entrypoint: 'cli', kind: 'bg', jobId: 'f5f95938' }));
-  // The attach terminal that the fork opened in this window is focused.
-  const fork = f.terminal('fork', 9);
-  fork.creationOptions = { cwd: f.workspace, shellPath: f.claude, shellArgs: ['attach', 'f5f95938'] };
+  // The terminal whose tmux session shows the background session is focused.
+  const view = await spawnChild(t, 'attach', 'f5f95938'), client = f.child();
+  f.tmuxState([['claude-attach-f5f95938', 100, 1, view.pid, 1]], [['claude-attach-f5f95938', client]]);
+  const fork = f.terminal('fork', client);
   f.terminals.push(fork);
   await f.click();
   assert.deepEqual(f.created, []);
-  assert.deepEqual(f.shown, ['fork @9']);
-  // After that terminal closed, the click attaches the session in a new terminal of the PR.
+  assert.deepEqual(f.shown, [`fork @${client}`]);
+  // Without a client, the click attaches the tmux session again.
   fork.exitStatus = { code: 0 };
+  f.tmuxState([['claude-attach-f5f95938', 100, 0, view.pid, 1]]);
   await f.click();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.workspace, shellPath: f.claude,
-    shellArgs: ['attach', 'f5f95938'], env: { MINION_HQ_CLAUDE_PR: f.repo } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [f.attach('claude-attach-f5f95938')]);
+  f.created.length = 0;
+  f.tmuxState([]);
+  // Without its tmux session, the click attaches the session in a new terminal of the PR.
+  f.made.forEach((terminal) => { terminal.exitStatus = { code: 0 }; });
+  await f.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [{ cwd: f.workspace, env: { MINION_HQ_CLAUDE_PR: f.repo },
+    shellPath: '/bin/bash', shellArgs: ['-ic', 'claude attach f5f95938'] }]);
   assert.deepEqual(f.infos, []);
 });
 
@@ -625,6 +633,33 @@ test('recorded sessions are attached in tmux or resume in their folder, in recor
   assert.deepEqual(f.logged, ['claude restore: nothing recorded']);
 });
 
+test('a recorded background session is attached in tmux, or opens in `claude attach` also after Claude stopped it', async (t) => {
+  const f = fixture(t);
+  const session = (job) => ({ id: job + '-0000-4000-8000-000000000000', cwd: f.workspace, job });
+  const [stopped, running, shown, removed] = ['11111111', '22222222', '33333333', '44444444'].map(session);
+  for (const { job } of [stopped, running, shown]) fs.mkdirSync(path.join(f.env.HOME, '.claude', 'jobs', job), { recursive: true });
+  const views = [];
+  for (const { id, job } of [running, shown]) {
+    const pid = f.child();
+    fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({ pid, procStart: procStart(pid), entrypoint: 'cli',
+      cwd: f.workspace, startedAt: 2000, kind: 'bg', sessionId: id, jobId: job }));
+    views.push(await spawnChild(t, 'attach', job));
+  }
+  f.tmuxState([['claude-attach-22222222', 100, 0, views[0].pid, 1], ['claude-attach-33333333', 200, 1, views[1].pid, 1]]);
+  f.restoreClaudeSessions([stopped, running, shown, removed], await f.readTmuxState('claude'));
+  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [
+    { cwd: f.workspace, shellPath: '/bin/bash', shellArgs: ['-ic', 'claude attach 11111111'] },
+    f.attach('claude-attach-22222222'),
+  ]);
+  assert.deepEqual(f.shown, [], 'restored terminals take no focus');
+  assert.deepEqual(f.logged, [
+    `claude restore: resumed ${stopped.id} in ${f.workspace}`,
+    'claude restore: attached claude-attach-22222222',
+    `claude restore: ${shown.id} not resumed, it runs already`,
+    `claude restore: ${removed.id} not resumed, its job is gone`,
+  ]);
+});
+
 test('only a different VS Code build with no connected window can release its terminals', t => {
   const f = fixture(t);
   const root = path.join(f.env.HOME, '.vscode-server');
@@ -652,13 +687,7 @@ test('only a different VS Code build with no connected window can release its te
   assert.equal(check(), false);
   record('The client has disconnected gracefully, so the connection will be disposed.', 'abc45678');
   assert.equal(check(), true);
-  const startup = { hosts: new Map([[10, cmd]]), jobs: [
-    { pid: 20, ppid: 10, job: 'old' }, { pid: 21, ppid: 10, job: 'both' },
-    { pid: 22, ppid: 11, job: 'both' }, { pid: 23, ppid: 11, job: 'current' },
-  ] };
-  const { jobs, disconnected } = f.recoveryTargets(startup, node('b'));
-  assert.deepEqual(JSON.parse(JSON.stringify([...jobs])), [['old', [{ pid: 20, ppid: 10, job: 'old' }]]]);
-  assert.deepEqual([...disconnected], [10]);
+  assert.deepEqual([...f.disconnectedHosts(new Map([[10, cmd], [11, [node('b')]]]), node('b'))], [10]);
   record('unknown record');
   assert.equal(check(), false);
 });
@@ -885,29 +914,10 @@ test('a new /fork-pr background session of the workspace opens once in a backgro
   f.attachBackgroundSessions(attached, 1000);
   f.attachBackgroundSessions(attached, 1000);
   assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [
-    { cwd: f.workspace, shellPath: f.claude, shellArgs: ['attach', '3fc61690'] },
+    { cwd: f.workspace, shellPath: '/bin/bash', shellArgs: ['-ic', 'claude attach 3fc61690'] },
   ]);
   assert.deepEqual(f.shown, []);
   assert.deepEqual(f.logged, [`claude attach: opened 3fc61690 in ${f.workspace}`]);
-});
-
-test('only the old background job with a lost attach terminal opens again, once, after its old attach ends', async t => {
-  const f = fixture(t);
-  const old = await spawnChild(t, 'attach');
-  const ended = new Promise((resolve) => old.once('exit', (code, signal) => resolve(signal)));
-  fs.writeFileSync(path.join(f.sessions, process.pid + '.json'), JSON.stringify({
-    pid: process.pid, procStart: procStart(process.pid), cwd: f.workspace, kind: 'bg', startedAt: 2000,
-    sessionId: '3fc61690-94a5-4734-aecc-85db7e5b042d', jobId: '3fc61690', name: 'pr-7',
-  }));
-  const attached = new Set();
-  f.attachBackgroundSessions(attached, 3000, new Map([['abcd1234', [{ pid: old.pid }]]]));
-  assert.deepEqual(f.created, []);
-  for (let i = 0; i < 2; i++) f.attachBackgroundSessions(attached, 3000, new Map([['3fc61690', [{ pid: old.pid }]]]));
-  assert.deepEqual(JSON.parse(JSON.stringify(f.created)), [
-    { cwd: f.workspace, shellPath: f.claude, shellArgs: ['attach', '3fc61690'] },
-  ]);
-  assert.deepEqual(f.shown, []);
-  assert.equal(await ended, 'SIGHUP');
 });
 
 // A process whose command line is `<node> <word>`, as `claude attach <id>` turns
@@ -921,7 +931,7 @@ async function spawnChild(t, word, ...args) {
   return child;
 }
 
-test('a `claude attach` terminal has the model of its background session, which is no session to restore', async (t) => {
+test('a `claude attach` terminal has the model of its background session, and is recorded with its job', async (t) => {
   const f = fixture(t);
   const record = (pid, id, start = procStart(pid)) => fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({
     pid, procStart: start, entrypoint: 'cli', cwd: f.workspace, startedAt: 2000, kind: 'bg', sessionId: id + '-0000-4000-8000-000000000000', jobId: id }));
@@ -937,7 +947,17 @@ test('a `claude attach` terminal has the model of its background session, which 
   const viewing = await spawnChild(t, 'attach', '22222222'), ended = await spawnChild(t, 'attach', '33333333');
   const shown = f.terminal('✳ pr-7 fork', viewing.pid), gone = f.terminal('✳ pr-8 fork', ended.pid);
   f.terminals.push(shown, gone);
-  assert.deepEqual(Array.from(await f.claudeTerminalSessions()), []);
+  const id = '22222222-0000-4000-8000-000000000000', plain = (value) => JSON.parse(JSON.stringify(value));
+  const job = { id, cwd: f.workspace, started: 2000, pid: session, job: '22222222' };
+  assert.deepEqual(plain(await f.claudeTerminalSessions()), [job]);
+  // A window without that terminal finds the session in tmux.
+  f.tmuxState([['claude-attach-22222222', 100, 1, viewing.pid, 1], ['claude-kylie', 200, 1, ended.pid]]);
+  const live = f.claudeSessions(await f.readTmuxState('claude'), []);
+  assert.deepEqual(plain(live), [job]);
+  const recorded = f.nextRestoreRecord([], live, new Map(), 0);
+  assert.deepEqual(plain(recorded), [{ id, cwd: f.workspace, job: '22222222' }]);
+  assert.deepEqual(plain(f.nextRestoreRecord(recorded, [{ id, cwd: f.workspace }], new Map(), 0)), [{ id, cwd: f.workspace }],
+    'a session resumed outside the background has no job any more');
   assert.equal(f.terminalModel(shown), 'claude-fable-5-2');
   assert.equal(f.terminalModel(gone), null, 'a job without a session record has no model');
   f.provider.terminalList = new f.TerminalList();
@@ -949,25 +969,6 @@ test('a `claude attach` terminal has the model of its background session, which 
   assert.equal(f.terminalModel(shown), null, 'the record describes another process');
 });
 
-test('an attach terminal closes when its view leaves the session for the agent view', async (t) => {
-  const f = fixture(t);
-  const record = (pid, id) => fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({
-    pid, procStart: procStart(pid), entrypoint: 'cli', cwd: f.workspace, startedAt: 2000, kind: 'bg',
-    sessionId: id + '-0000-4000-8000-000000000000', jobId: id, name: id + ' (Branch)' }));
-  const viewing = await spawnChild(t, 'attach'), left = await spawnChild(t, 'agents');
-  record(viewing.pid, '11111111');
-  record(left.pid, '22222222');
-  f.attachBackgroundSessions(new Set(), 1000);
-  assert.equal(f.made.length, 2);
-  const byJob = (job) => f.made.find((m) => m.creationOptions.shellArgs[1] === job);
-  byJob('11111111').processId = Promise.resolve(viewing.pid);
-  byJob('22222222').processId = Promise.resolve(left.pid);
-  await f.closeLeftAttachTerminals();
-  await f.closeLeftAttachTerminals();
-  assert.deepEqual(f.disposed, [byJob('22222222')], 'only the terminal that shows the agent view closes');
-  assert.ok(f.logged.includes('claude attach: closed 22222222, its terminal left the session'));
-});
-
 test('a claude tmux session that started with `claude attach` ends when it shows the agent view', async (t) => {
   const f = fixture(t);
   const viewing = await spawnChild(t, 'attach'), left = await spawnChild(t, 'agents'), own = await spawnChild(t, 'agents');
@@ -976,6 +977,7 @@ test('a claude tmux session that started with `claude attach` ends when it shows
   const tmux = await f.readTmuxState('claude');
   f.endLeftTmuxAttaches(tmux);
   assert.deepEqual(Array.from(tmux.clients, (c) => c.name), ['claude-kylie'], 'the scan does not attach the ended session again');
+  f.endLeftTmuxAttaches(tmux); // the poll of each second reads the same state again
   assert.deepEqual(f.logged, ['claude tmux: ended claude-kylie-pr1789, its `claude attach` left the session'],
     'an agent view that Simon started himself stays open');
   for (let i = 0; i < 40 && f.tmuxCalls().length < 2; i++) await new Promise((r) => setTimeout(r, 50));

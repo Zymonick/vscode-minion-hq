@@ -79,7 +79,9 @@ function harness(childProcess = cp) {
     extensions: { getExtension: () => undefined },
   };
   const context = {
-    module: { exports: {} }, Buffer, setTimeout, clearTimeout,
+    // The timers that activate() starts, such as the minute-long watch for
+    // reconnected shells, must not keep the test process open.
+    module: { exports: {} }, Buffer, setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout,
     process: Object.assign(Object.create(process), { env: { ...process.env, HOME: home } }),
     setInterval: () => 0, clearInterval() {},
     require: (name) => name === 'vscode' ? vscode : name === 'child_process' ? childProcess : require(name),

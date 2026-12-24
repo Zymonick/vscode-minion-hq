@@ -35,8 +35,9 @@ function fixture(t) {
   const file = path.join(dir, SESSION + '.jsonl');
   const commands = [], posted = [];
   const vscode = {
-    window: { terminals: [], createOutputChannel() {} },
-    commands: { async executeCommand(...args) { commands.push(plain(args)); } },
+    window: { terminals: [], createOutputChannel() {}, tabGroups: { all: [{ viewColumn: 1 }, { viewColumn: 2 }] } },
+    commands: { async executeCommand(...args) { commands.push(plain(args)); return { groups: [{}] }; } },
+    ViewColumn: { Active: -1 }, Uri: { file: fsPath => ({ fsPath }) },
   };
   const context = {
     module: { exports: {} }, Buffer, process: { env: { HOME: home } },
@@ -83,6 +84,33 @@ test('only the prompts of the person, as typed, without the blocks that Claude C
   assert.equal(update.reset, true);
   assert.deepEqual(texts(update), ['First\nsecond line', '/postpone 471', 'I ran makemigrations',
     'Look [Image #1]', 'log line', '! git status']);
+});
+
+test('a prompt carries its pasted images, and a click opens one in the floating window', async t => {
+  const { ClaudePromptLog, file, panel, commands } = fixture(t);
+  const tr = transcript();
+  const bytes = require('node:crypto').randomBytes(24), data = bytes.toString('base64');
+  const image = media_type => ({ type: 'image', source: { type: 'base64', media_type, data } });
+  fs.writeFileSync(file, tr.prompt([{ type: 'text', text: '[Image #1] look' }, image('image/png'), image('image/jpeg')])
+    + tr.prompt([image('image/webp')]) + tr.prompt([{ type: 'text', text: 'vector' }, image('image/svg+xml')]) + tr.prompt('none'));
+  const { rows } = plain(await new ClaudePromptLog(file).read());
+  assert.deepEqual(rows.map(r => [r.text, r.images]), [
+    ['[Image #1] look', ['data:image/png;base64,' + data, 'data:image/jpeg;base64,' + data]],
+    ['', ['data:image/webp;base64,' + data]], ['vector', []], ['none', []]]);
+
+  let receive;
+  panel.resolveWebviewView({ visible: true, onDidChangeVisibility() {}, onDidDispose() {},
+    webview: { postMessage() {}, onDidReceiveMessage(handler) { receive = handler; } } });
+  receive({ image: 'file:///etc/passwd' });
+  receive({ image: rows[0].images[0] });
+  const opened = () => commands.filter(([name]) => name === 'vscode.open');
+  await t.waitFor(() => assert.equal(opened().length, 1));
+  const [, uri, column] = opened()[0];
+  t.after(() => fs.rmSync(uri.fsPath, { force: true }));
+  assert.equal(column, 2);
+  assert.match(uri.fsPath, /\/minion-hq-prompts\/[0-9a-f]{16}\.png$/);
+  assert.deepEqual(fs.readFileSync(uri.fsPath), bytes);
+  assert.equal(fs.statSync(uri.fsPath).mode & 0o777, 0o600);
 });
 
 test('a rewind drops the prompts after the row it continues from; a compaction drops none', async t => {

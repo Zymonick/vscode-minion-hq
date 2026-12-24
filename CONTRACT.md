@@ -361,8 +361,11 @@ selects the terminal again. Use the existing agent scan and the terminal
 timer, shared by both visible views. A hidden prompts view reads no log.
 
 List the user prompts of the thread or session in order, with numbers and
-local times. Show at most three lines until a click expands the text. A second
-click collapses it. Treat text as plain text. Never send input to the terminal.
+local times. Show each prompt in full. Show its pasted images below the text, at
+most as wide as the view and 240 px high. A click opens the image in full size
+under [Editor placement](#editor-placement), from a private copy in the
+temporary folder. Show `[Image]` for a Codex image whose file is gone. Load
+images only from the log. Treat text as plain text. Never send input to the terminal.
 Exclude instructions, replies, tool results and subagent logs. For Claude, a
 prompt has the origin human, or a plugin that speaks as the person; show a
 slash command as typed and leave out the blocks that Claude Code adds. Follow

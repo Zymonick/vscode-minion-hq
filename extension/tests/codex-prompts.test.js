@@ -108,6 +108,17 @@ test('user input only, with multiline text, attachments, malformed and split rec
   assert.deepEqual(plain(reset.rows).map(r=>r.text),['new']);
 });
 
+test('a pasted image comes from its file; a lost file leaves a mark', async t => {
+  const {PromptLog,home,files:[file]} = fixture(t);
+  const image = path.join(home,'codex-clipboard-a.JPG'), lost = path.join(home,'codex-clipboard-b.png');
+  fs.writeFileSync(image,'bytes');
+  const local = name => ({type:'local_image',path:name});
+  fs.writeFileSync(file, user('[Image #1] both','t1',[local(image),local(lost)]) + user('','t2',[local(image)]));
+  const uri = 'data:image/jpeg;base64,' + Buffer.from('bytes').toString('base64');
+  assert.deepEqual(plain((await new PromptLog(file).read()).rows).map(r=>[r.text,r.images]),
+    [['[Image #1] both\n[Image]',[uri]], ['',[uri]]]);
+});
+
 test('a revert drops all user inputs of the reverted turn and renumbers its replacement', async t => {
   const {PromptLog,files:[file]} = fixture(t);
   const log = new PromptLog(file);

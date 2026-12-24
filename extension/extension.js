@@ -2661,7 +2661,7 @@ function promptsHtml() {
   return `<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
 body { padding: 0; margin: 0; font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-sideBar-foreground);
   min-height: 100vh; display: flex; flex-direction: column; }
@@ -2677,17 +2677,13 @@ footer ul { list-style: none; padding: 0; margin: 0; }
 footer li { padding: 2px 0; }
 footer span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 footer .detail { color: var(--vscode-descriptionForeground); }
-button { cursor: pointer; display: block; padding: 0; border: 0; width: 100%; text-align: left;
-  font: inherit; color: inherit; background: transparent; }
-button:disabled { cursor: text; }
+button { cursor: zoom-in; display: block; padding: 0; border: 0; margin-top: 6px; max-width: 100%; background: transparent; }
+img { display: block; box-sizing: border-box; max-width: 100%; max-height: 240px; border: 1px solid var(--vscode-widget-border, transparent); }
 button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 3px; }
 .meta { display: flex; align-items: baseline; gap: 8px; font-size: 0.92em; color: var(--vscode-descriptionForeground);
   font-variant-numeric: tabular-nums; margin-bottom: 4px; }
 .meta b { color: var(--vscode-textLink-foreground); }
-[aria-expanded] .meta::after { content: '›'; margin-left: auto; }
-[aria-expanded=true] .meta::after { transform: rotate(90deg); }
-.prompt { display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; user-select: text; }
-button:not([aria-expanded=true]) .prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.prompt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
 </style></head>
 <body>
 <p id="notice" role="status">Waiting for the session…</p>
@@ -2700,32 +2696,25 @@ const footer = document.querySelector('footer'), head = footer.querySelector('p'
 const clock = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
 const time = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit'});
 const TASKS_SHOWN = 6;
-// Only long rows have a disclosure. A resize can change which rows fit.
-const sizes = new ResizeObserver(entries => {
-  for (const {target} of entries) {
-    const button = target.parentElement;
-    if (!button || button.getAttribute('aria-expanded') === 'true') continue;
-    button.disabled = target.scrollHeight <= target.clientHeight;
-    if (button.disabled) button.removeAttribute('aria-expanded');
-    else button.setAttribute('aria-expanded', 'false');
-  }
-});
-function row({ text, at }, n) {
-  const li = document.createElement('li'), button = document.createElement('button');
-  const meta = document.createElement('span'), number = document.createElement('b'), content = document.createElement('span');
+function row({ text, at, images = [] }, n) {
+  const li = document.createElement('li'), meta = document.createElement('div');
+  const number = document.createElement('b'), content = document.createElement('div');
   meta.className = 'meta';
   number.textContent = '#' + n;
   meta.append(number, Number.isFinite(Date.parse(at)) ? clock.format(new Date(at)) : '');
   content.className = 'prompt';
   content.textContent = text;
-  button.append(meta, content);
-  sizes.observe(content);
-  button.addEventListener('click', () => {
-    if (!window.getSelection().isCollapsed) return;
-    button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
-  });
-  li.append(button);
+  li.append(meta, content, ...images.map(image));
   return li;
+}
+function image(src) {
+  const button = document.createElement('button'), img = document.createElement('img');
+  button.title = 'Open the image in full size';
+  img.alt = 'Image';
+  img.src = src;
+  button.append(img);
+  button.addEventListener('click', () => vscode.postMessage({ image: src }));
+  return button;
 }
 function line(className, text) {
   const span = document.createElement('span');
@@ -2754,14 +2743,18 @@ function tasks(snapshot) {
 }
 window.addEventListener('message', ({data}) => {
   const follow = data.reset || document.documentElement.scrollHeight - window.scrollY - innerHeight < 32;
-  if (data.reset) { sizes.disconnect(); list.replaceChildren(); }
+  if (data.reset) list.replaceChildren();
   if ('notice' in data) {
     notice.textContent = data.notice || '';
     notice.hidden = !data.notice;
   }
   for (const item of data.rows || []) list.append(row(item, list.childElementCount + 1));
   if ('tasks' in data) tasks(data.tasks);
-  if (follow) window.scrollTo(0, document.documentElement.scrollHeight);
+  if (!follow) return;
+  const end = () => window.scrollTo(0, document.documentElement.scrollHeight);
+  end();
+  // A new image has no height before it is decoded.
+  Promise.allSettled([...document.images].filter(img => !img.complete).map(img => img.decode())).then(end);
 });
 vscode.postMessage('ready');
 </script></body></html>`;
@@ -2882,6 +2875,35 @@ function promptNames(index) {
   } catch { return new Map(); }
 }
 
+// A pasted image as a data URI: Claude logs its bytes, Codex the path of its file.
+const IMAGE_URI = /^data:image\/(png|jpeg|gif|webp);base64,/;
+function promptImage(part) {
+  let uri;
+  if (part?.type === 'image') uri = `data:${part.source?.media_type};base64,${part.source?.data}`;
+  else if (part?.type === 'local_image') {
+    const type = path.extname(String(part.path)).slice(1).toLowerCase().replace('jpg', 'jpeg');
+    try { uri = `data:image/${type};base64,` + fs.readFileSync(part.path, 'base64'); } catch { /* the file is gone */ }
+  }
+  return IMAGE_URI.test(uri) ? uri : null;
+}
+
+// Open a private copy, because a Claude image has no file of its own.
+async function openPromptImage(uri) {
+  const type = IMAGE_URI.exec(uri)?.[1];
+  if (!type) return;
+  const bytes = Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64');
+  const dir = path.join(os.tmpdir(), 'minion-hq-prompts');
+  const file = path.join(dir, crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16) + '.' + type);
+  try {
+    await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+    await fs.promises.writeFile(file, bytes, { mode: 0o600 });
+    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file), await editorColumn());
+  } catch (error) {
+    log('prompt image: ' + error.message);
+    vscode.window.showErrorMessage('Could not open the image: ' + error.message);
+  }
+}
+
 // Consume only complete records. A user-role response_item may be injected
 // context or a duplicate of the human input, so it is never a prompt.
 class PromptLog {
@@ -2913,9 +2935,10 @@ class PromptLog {
       }
       this.reset = true;
     } else if (p?.type === 'item_completed' && p.item?.type === 'UserMessage' && Array.isArray(p.item.content)) {
-      const text = p.item.content.map(part => part?.type === 'text' ? part.text
-        : /image/i.test(part?.type) ? '[Image]' : part?.name).filter(Boolean).join('\n');
-      this.rows.push({ at, text: text || '[Attachment]', turn: p.turn_id });
+      const found = p.item.content.map(promptImage), images = found.filter(Boolean);
+      const text = p.item.content.map((part, i) => part?.type === 'text' ? part.text
+        : /image/i.test(part?.type) ? !found[i] && '[Image]' : part?.name).filter(Boolean).join('\n');
+      this.rows.push({ at, text: text || (images.length ? '' : '[Attachment]'), images, turn: p.turn_id });
     } else if (p?.type === 'user_message' && typeof p.message === 'string') {
       this.rows.push({ at, text: p.message || '[Attachment]' });
     }
@@ -2941,7 +2964,7 @@ class PromptLog {
       }
     }
     if (!this.reset && this.rows.length === start) return null;
-    const rows = this.rows.slice(this.reset ? 0 : start).map(({text, at}) => ({text, at}));
+    const rows = this.rows.slice(this.reset ? 0 : start).map(({text, at, images}) => ({text, at, images}));
     const reset = this.reset;
     this.reset = false;
     return { reset, rows, notice: this.rows.length ? '' : 'No prompts yet.' };
@@ -2988,8 +3011,10 @@ class ClaudePromptLog extends PromptLog {
     const origin = row.origin;
     if (row.type !== 'user' || row.isMeta || row.isSidechain || row.isCompactSummary
       || !(origin?.kind === 'human' || origin?.kind === 'plugin' && origin.asUser === true)) return;
-    const text = claudePromptText(row.message?.content);
-    if (!text) return;
+    const content = row.message?.content;
+    const text = claudePromptText(content);
+    const images = [content].flat().map(promptImage).filter(Boolean);
+    if (!text && !images.length) return;
     let id = this.parents.get(row.uuid);
     for (let steps = this.parents.size; id && !this.prompts.has(id) && steps > 0; steps--) id = this.parents.get(id);
     if (this.prompts.has(id)) {
@@ -2997,7 +3022,7 @@ class ClaudePromptLog extends PromptLog {
       for (const r of removed) this.prompts.delete(r.uuid);
       if (removed.length) this.reset = true;
     }
-    this.rows.push({ at: row.timestamp, text, uuid: row.uuid });
+    this.rows.push({ at: row.timestamp, text, images, uuid: row.uuid });
     this.prompts.add(row.uuid);
   }
 
@@ -3116,10 +3141,11 @@ class Prompts {
     this.view = view;
     view.webview.options = { enableScripts: true, localResourceRoots: [] };
     view.webview.onDidReceiveMessage(message => {
-      if (message === 'ready' && view === this.view) {
+      if (view !== this.view) return;
+      if (message === 'ready') {
         this.forget();
         this.refresh();
-      }
+      } else openPromptImage(message?.image);
     });
     view.onDidChangeVisibility(() => {
       if (!view.visible) this.forget();

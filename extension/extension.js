@@ -4176,6 +4176,33 @@ async function runUserRequest(request, kylie = KYLIE) {
   log(`user run: started ${command}`);
 }
 
+// ── Agent switch ────────────────────────────────────────────────────────────
+// The command `switch` of business-operations agent-config moves a PR to the
+// other agent and starts its session without a terminal. It then writes
+// `<ms>.json` with the agent and the PR number; `open` shows that session as a
+// click on the control of the agent does. A request starts no other command.
+const switchRequests = () => path.join(process.env.HOME || '', '.local', 'state', 'agent-switch', 'open');
+
+function takeSwitchRequests(open, dir = switchRequests(), now = Date.now(), logs = serverLogs) {
+  if (!(vscode.workspace.workspaceFolders || []).some((f) => f.uri.fsPath === KYLIE)) return;
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return; /* never switched on this host */ }
+  if (names.length && serverLeft(logs)) return;
+  for (const name of names) {
+    const file = path.join(dir, name);
+    let request, age;
+    try {
+      age = now - fs.statSync(file).mtimeMs;
+      request = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch { /* another window took it, or it is no JSON */ }
+    try { fs.unlinkSync(file); } catch { continue; }
+    const valid = ['claude', 'codex'].includes(request?.agent) && Number.isInteger(request.pr) && request.pr > 0;
+    if (!valid || age > USER_RUN_MAX_AGE_MS) { log(`switch: deleted ${name}, invalid or too old`); continue; }
+    log(`switch: PR ${request.pr} opens in ${request.agent}`);
+    open(request.agent, request.pr);
+  }
+}
+
 // Claude writes its session record a few seconds after it starts, and the next
 // poll may come after the window closes. While a terminal may be starting
 // claude, the record scan runs each second: start() begins or extends a watch
@@ -5328,6 +5355,12 @@ function activate(context) {
     recordClaudeSessions();
     attachBackgroundSessions(attached, activated);
     takeUserRunRequests();
+    takeSwitchRequests((agent, serial) => {
+      const repo = provider.repos.find((r) => r.pr?.serial === serial);
+      if (!repo) return log(`switch: PR ${serial} has no row`);
+      Promise.resolve(agent === 'codex' ? openCodex(repo, KYLIE, 'switch') : openClaude(repo, 'switch'))
+        .catch((error) => log('switch: ' + error.message));
+    });
   }, 7000);
   context.subscriptions.push({ dispose: () => clearInterval(agentPoll) });
   // Each second, so that a terminal closes before Simon types into the agent view.

@@ -845,6 +845,18 @@ commands that named `ci land` when `/land` opened a PowerShell window:
   `/tmp/kylie-pr/<verb>-<ms>.log` and its exit code to `<verb>-<ms>.rc`.
 - A refused dialog runs nothing and writes exit code 130 with one log line.
 
+## Agent switch
+
+The command `switch` of business-operations `agent-config` moves a PR from
+Claude to Codex or back (Simon, 2026-12-24). It ends the old session, starts the
+new one without a terminal and writes `~/.local/state/agent-switch/open/<ms>.json`
+with the agent and the PR number. The agent scan of a window with the workspace
+folder `/home/azrael/kylie` takes each request by deleting it, then opens and
+focuses the session as a click on the control of that agent does. A request
+can only open a session: it starts no `ci` command. A request with another agent, no PR
+number or an age over 60 s is deleted and logged. As with a user-run CI request,
+a window whose VS Code server has no connected client takes none.
+
 ## Case per PR
 
 A PR row carries a purple briefcase control, also in a narrow view, when

@@ -409,6 +409,9 @@ is plain. Show other text in a coloured block with its writer:
 - «Automatic»: a prompt of a plugin, of `scripts/ci`, of the command `switch`,
   of the makemigrations command, or the briefing of Minion HQ.
 
+The PR summary page applies the rules of «Written by Claude» in
+`~/kylie-mods/kylie-pr/bin/fork_prompts.py`. Change both together.
+
 For Claude, show the background tasks below the prompts, fixed at the bottom of
 the view: their number and the time of the last turn end, then at most six
 tasks with type, status, description and command, agent type, workflow or tool.

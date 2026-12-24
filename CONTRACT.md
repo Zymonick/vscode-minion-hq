@@ -356,7 +356,8 @@ For Codex, use the pane process to identify one loaded thread. For a shared
 server, require a unique exact thread name in the Codex index and a loaded log.
 Never pick the newest log or use a partial title. While the choice is
 unclear, show no prompts. For Claude, read the transcript of the session that
-the scan found below the terminal. A scan that finds another session or none
+the scan found below the terminal, or of the background session that its
+`claude attach` shows. A scan that finds another session or none
 selects the terminal again. Use the existing agent scan and the terminal
 timer, shared by both visible views. A hidden prompts view reads no log.
 

@@ -3140,7 +3140,7 @@ class Prompts {
     const selection = ++this.selection;
     this.terminal = terminal;
     this.key = terminal?.creationOptions?.env?.MINION_HQ_CODEX;
-    this.claude = !this.key && terminal && terminalSessions.get(terminal) || null;
+    this.claude = this.key ? null : shownSession(terminal);
     this.forget();
     this.clear();
     const shown = !!(this.key || this.claude);
@@ -3157,7 +3157,7 @@ class Prompts {
   rescan() {
     const terminal = this.terminal;
     if (!terminal || this.key) return;
-    const session = terminalSessions.get(terminal) || null;
+    const session = shownSession(terminal);
     if (session?.id !== this.claude?.id) this.select(terminal);
     else this.claude = session;
   }
@@ -3989,11 +3989,14 @@ function claudeTranscript(session) {
 }
 const replyModels = new Map(); // transcript → { size, model }
 
+// The Claude session that a terminal shows, also through `claude attach`.
+const shownSession = (terminal) => terminalSessions.get(terminal) || backgroundSessions.get(terminal);
+
 // The model of the last reply in the transcript of a Claude session, or null
 // before the first reply. A /model choice shows with the next reply. The
 // transcript is read again only after it grew.
 function terminalModel(terminal) {
-  const session = terminalSessions.get(terminal) || backgroundSessions.get(terminal);
+  const session = shownSession(terminal);
   return session ? sessionModel(session) : null;
 }
 

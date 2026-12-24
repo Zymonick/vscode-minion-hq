@@ -54,7 +54,15 @@ function fixture(t) {
   const terminal = { name: 'claude' };
   const session = { id: SESSION, cwd, started: Date.parse('2026-12-17T14:00:00Z') };
   const writeTasks = (at, tasks) => fs.writeFileSync(path.join(tasksDir, SESSION + '.tasks.json'), JSON.stringify({ at, tasks }));
-  return { ...api, file, commands, posted, panel, terminal, session, writeTasks };
+  return { ...api, home, file, commands, posted, panel, terminal, session, writeTasks };
+}
+
+// The view of the panel; gives the function that a message of its page calls.
+function messages(panel) {
+  let receive;
+  panel.resolveWebviewView({ visible: true, onDidChangeVisibility() {}, onDidDispose() {},
+    webview: { postMessage() {}, onDidReceiveMessage(handler) { receive = handler; } } });
+  return receive;
 }
 
 const texts = update => plain(update.rows).map(r => r.text);
@@ -98,9 +106,7 @@ test('a prompt carries its pasted images, and a click opens one in the floating 
     ['[Image #1] look', ['data:image/png;base64,' + data, 'data:image/jpeg;base64,' + data]],
     ['', ['data:image/webp;base64,' + data]], ['vector', []], ['none', []]]);
 
-  let receive;
-  panel.resolveWebviewView({ visible: true, onDidChangeVisibility() {}, onDidDispose() {},
-    webview: { postMessage() {}, onDidReceiveMessage(handler) { receive = handler; } } });
+  const receive = messages(panel);
   receive({ image: 'file:///etc/passwd' });
   receive({ image: rows[0].images[0] });
   const opened = () => commands.filter(([name]) => name === 'vscode.open');
@@ -111,6 +117,24 @@ test('a prompt carries its pasted images, and a click opens one in the floating 
   assert.match(uri.fsPath, /\/minion-hq-prompts\/[0-9a-f]{16}\.png$/);
   assert.deepEqual(fs.readFileSync(uri.fsPath), bytes);
   assert.equal(fs.statSync(uri.fsPath).mode & 0o777, 0o600);
+});
+
+test('a click on a prompt names it in the jump file, then sends the jump key to its terminal', async t => {
+  const { ClaudePromptLog, file, home, panel, terminal } = fixture(t);
+  const tr = transcript(), jumpFile = path.join(home, '.local', 'state', 'minion-hq', 'jump'), calls = [];
+  fs.mkdirSync(path.dirname(jumpFile), { recursive: true });
+  fs.writeFileSync(file, tr.prompt('First') + tr.reply('Answer') + tr.prompt('Second'));
+  panel.log = new ClaudePromptLog(file);
+  const { rows } = plain(await panel.log.read());
+  assert.deepEqual(rows.map(r => r.uuid), [tr.uuid(1), tr.uuid(3)]);
+  panel.terminal = Object.assign(terminal, { show: focus => calls.push(['show', focus]),
+    sendText: (...args) => calls.push([...args, fs.readFileSync(jumpFile, 'utf8')]) });
+  const receive = messages(panel);
+  receive({ jump: tr.uuid(2) });
+  receive({ jump: '../other' });
+  assert.deepEqual(calls, []);
+  receive({ jump: tr.uuid(1) });
+  assert.deepEqual(calls, [['show', undefined], ['\x1b[24;8~', false, tr.uuid(1)]]);
 });
 
 test('a prompt that Claude wrote for its fork shows which words the person typed', async t => {

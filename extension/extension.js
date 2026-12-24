@@ -2675,6 +2675,7 @@ body { padding: 0; margin: 0; font: var(--vscode-font-size) var(--vscode-font-fa
 ol { list-style: none; padding: 0; margin: 0; flex: 1 0 auto; }
 ol > li { padding: 9px 12px 11px; border-bottom: 1px solid var(--vscode-widget-border, transparent); }
 ol > li:hover { background: var(--vscode-list-hoverBackground); }
+ol > .jump { cursor: pointer; }
 ol > li:last-child { box-shadow: inset 2px 0 var(--vscode-focusBorder); }
 footer { position: sticky; bottom: 0; padding: 6px 12px 8px; font-size: 0.92em; background: var(--vscode-sideBar-background);
   border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent)); }
@@ -2711,12 +2712,19 @@ const clock = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', ho
 const time = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit'});
 const TASKS_SHOWN = 6;
 const WRITERS = { agent: '✻ Written by Claude', auto: 'Automatic' };
-function row({ text, at, images = [], blocks = [{ by: 'person', spans: [{ text }] }] }, n) {
+function row({ text, at, images = [], blocks = [{ by: 'person', spans: [{ text }] }], uuid }, n) {
   const li = document.createElement('li'), meta = document.createElement('div'), number = document.createElement('b');
   meta.className = 'meta';
   number.textContent = '#' + n;
   meta.append(number, Number.isFinite(Date.parse(at)) ? clock.format(new Date(at)) : '');
   li.append(meta, ...blocks.map(block), ...images.map(image));
+  if (uuid) {
+    li.className = 'jump';
+    meta.title = 'Show this prompt in the terminal';
+    li.addEventListener('click', ({ target }) => {
+      if (!target.closest('button') && getSelection().isCollapsed) vscode.postMessage({ jump: uuid });
+    });
+  }
   return li;
 }
 // The text that the person typed is plain. Other text stands in a coloured block with its writer.
@@ -3055,7 +3063,7 @@ class PromptLog {
       }
     }
     if (!this.reset && this.rows.length === start) return null;
-    const rows = this.rows.slice(this.reset ? 0 : start).map(({text, at, images, blocks}) => ({text, at, images, blocks}));
+    const rows = this.rows.slice(this.reset ? 0 : start).map(({turn, ...row}) => row);
     const reset = this.reset;
     this.reset = false;
     return { reset, rows, notice: this.rows.length ? '' : 'No prompts yet.' };
@@ -3147,6 +3155,11 @@ class ClaudePromptLog extends PromptLog {
     this.forks = '';
   }
 }
+
+// Ctrl+Shift+Alt+F12. Claude Code lets a mod move the transcript only in answer
+// to a key. The mod lean-view of business-operations takes this one and scrolls
+// to the message that the file `jump` names.
+const JUMP_KEY = '\x1b[24;8~';
 
 // The id predates the Claude prompts. VS Code keeps the place of the view by its id.
 const PROMPTS_VIEW = 'scmDiffStats.codex.prompts';
@@ -3248,7 +3261,8 @@ class Prompts {
       if (message === 'ready') {
         this.forget();
         this.refresh();
-      } else openPromptImage(message?.image);
+      } else if (message?.jump) this.jump(message.jump);
+      else openPromptImage(message?.image);
     });
     view.onDidChangeVisibility(() => {
       if (!view.visible) this.forget();
@@ -3262,6 +3276,14 @@ class Prompts {
     });
     view.webview.html = promptsHtml();
     this.provider.updateTerminalWatch();
+  }
+
+  // Show a prompt of the list in its Claude terminal. A Codex row has no uuid.
+  jump(uuid) {
+    if (!this.log?.rows.some(r => r.uuid === uuid)) return;
+    fs.writeFileSync(path.join(path.dirname(restoreFile()), 'jump'), uuid);
+    showTerminal(this.terminal, 'prompts.jump');
+    this.terminal.sendText(JUMP_KEY, false);
   }
 
   // The agent of a terminal: its Codex key, or its Claude session at the last scan.

@@ -389,7 +389,8 @@ local times. Show each prompt in full. Show its pasted images below the text, at
 most as wide as the view and 240 px high. A click opens the image in full size
 under [Editor placement](#editor-placement), from a private copy in the
 temporary folder. Show `[Image]` for a Codex image whose file is gone. Load
-images only from the log. Treat text as plain text. Never send input to the terminal.
+images only from the log. Treat text as plain text. Send no input to the terminal
+except the jump key below.
 Exclude instructions, replies, tool results and subagent logs. For Claude, a
 prompt has the origin human, or a plugin that speaks as the person; show a
 slash command as typed and leave out the blocks that Claude Code adds. A
@@ -397,6 +398,17 @@ prompt typed while Claude works is a prompt of the list. Follow
 new prompts at the end, and keep the position of a reader above the end.
 Read complete new records after the initial read. A rewind removes the
 reverted turns. Keep the list in memory only.
+
+A click on a Claude prompt scrolls the terminal to that prompt and gives the
+terminal focus (Simon, 2026-12-24). A click on an image or a text selection
+does not scroll. Write the message ID to `~/.local/state/minion-hq/jump`, then
+send Ctrl+Shift+Alt+F12: Claude Code lets a mod move the transcript only in
+answer to a key. The mod `lean-view` of business-operations `agent-config` takes
+the key, so it changes no draft, and scrolls to the message. While Claude shows
+a question or a dialog, the click does not scroll. The mod shows a message when
+it cannot scroll: Claude did not answer the key within 50 ms, or it restarted
+after a compaction and no longer has the earlier prompts.
+Codex has no jump to a message, so its prompts take no click.
 
 Show who wrote each text (Simon, 2026-12-24). The text that the person typed
 is plain. Show other text in a coloured block with its writer:

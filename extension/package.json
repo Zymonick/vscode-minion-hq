@@ -2,7 +2,7 @@
   "name": "scm-diff-stats",
   "displayName": "Minion HQ",
   "description": "A command center for your worktrees, diffs, and branch tools.",
-  "version": "0.13.156",
+  "version": "0.13.157",
   "icon": "media/minion-hq.png",
   "publisher": "simon",
   "engines": {
@@ -74,6 +74,16 @@
         "command": "scmDiffStats.sortByGroup",
         "title": "Group by App",
         "icon": "$(list-tree)"
+      },
+      {
+        "command": "scmDiffStats.showSide",
+        "title": "Show Flüstermiete",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "scmDiffStats.hideSide",
+        "title": "Hide Flüstermiete",
+        "icon": "$(eye)"
       },
       {
         "command": "scmDiffStats.terminal.focusNext",
@@ -153,6 +163,16 @@
           "command": "scmDiffStats.sortByGroup",
           "when": "view == scmDiffStats && scmDiffStats.byPr",
           "group": "navigation@3"
+        },
+        {
+          "command": "scmDiffStats.showSide",
+          "when": "view == scmDiffStats && !scmDiffStats.side",
+          "group": "navigation@4"
+        },
+        {
+          "command": "scmDiffStats.hideSide",
+          "when": "view == scmDiffStats && scmDiffStats.side",
+          "group": "navigation@4"
         },
         {
           "command": "scmDiffStats.refresh",

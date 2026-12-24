@@ -323,6 +323,7 @@ async function collectRepo(repoPath, testing) {
     // `ci group` names a PR's Kylie app or area; Minion HQ's own checkouts are minion work.
     group: pr ? pr.group : name.startsWith('minion-') ? 'minion' : '',
     postponed: !!(pr && pr.postponed),
+    side: inSide(repoPath),
     branch,
     staged,
     unstaged,
@@ -1684,14 +1685,16 @@ function groupedFiles(depth, repoPath, list, files, fileHtml) {
 // Pinned PRs lead under their own header, the newest pin first; Kylie follows
 // without a header; rows without a group follow under "no group".
 // Postponed PRs and terminals follow under one header that starts collapsed,
-// landed PRs last.
+// landed PRs after them, and the side project last.
 // Sorted by PR, the other rows follow Kylie without a header in PR order.
 const PINNED = '~pinned';
 const POSTPONED = '~postponed';
 const LANDED = '~landed';
-const HEADER_NAMES = { [PINNED]: 'pinned', [POSTPONED]: 'postponed', [LANDED]: 'landed' };
+const SIDE = '~side';
+const HEADER_NAMES = { [PINNED]: 'pinned', [POSTPONED]: 'postponed', [LANDED]: 'landed', [SIDE]: 'Flüstermiete' };
 const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
 function groupKey(r) {
+  if (r.side || r.term?.side) return SIDE;
   if (r.term) return r.term.postponed ? POSTPONED : PINNED;
   if (r.name.toLowerCase() === 'kylie') return null;
   return r.pr && pins[r.repoPath] ? PINNED : isLanded(r) ? LANDED : r.postponed ? POSTPONED : byPr ? null : r.group || '';
@@ -1700,7 +1703,7 @@ const pinTime = (r) => (groupKey(r) === PINNED ? pins[r.repoPath] : 0);
 
 function groupRank(r) {
   const key = groupKey(r);
-  return key === PINNED ? '0' : key === null ? '1' : key === LANDED ? '5' : key === POSTPONED ? '4' : key ? '2' + key.toLowerCase() : '3';
+  return key === PINNED ? '0' : key === null ? '1' : key === SIDE ? '6' : key === LANDED ? '5' : key === POSTPONED ? '4' : key ? '2' + key.toLowerCase() : '3';
 }
 
 // A refresh publishes each row as its scan ends, several times a second. Only
@@ -1767,16 +1770,17 @@ function render() {
   const rowPaths = new Set(rows.map((r) => r.repoPath));
   // Terminals without a PR row follow the pinned rows under their own header;
   // a pinned Claude session among them is a row of the pinned PRs, its pin key
-  // in place of a path, and a postponed terminal a row of the postponed PRs.
-  const pinnedTerms = [], loose = [], postponedTerms = [];
-  for (const t of terminals) if (!t.repoPath || !rowPaths.has(t.repoPath)) (t.postponed ? postponedTerms : pins[t.pin] ? pinnedTerms : loose).push(t);
-  const all = [...rows, ...[...pinnedTerms, ...postponedTerms].map((t) => ({ term: t, repoPath: t.pin }))];
-  const grouped = all.some((r) => (r.group && !byPr) || r.postponed || r.term || isLanded(r) || pinTime(r));
+  // in place of a path, a postponed terminal a row of the postponed PRs, and a
+  // terminal of the side project a row of its section.
+  const pinnedTerms = [], loose = [], postponedTerms = [], sideTerms = [];
+  for (const t of terminals) if (!t.repoPath || !rowPaths.has(t.repoPath)) (t.side ? sideTerms : t.postponed ? postponedTerms : pins[t.pin] ? pinnedTerms : loose).push(t);
+  const all = [...rows, ...[...pinnedTerms, ...postponedTerms, ...sideTerms].map((t) => ({ term: t, repoPath: t.pin }))];
+  const grouped = all.some((r) => (r.group && !byPr) || r.postponed || r.side || r.term || isLanded(r) || pinTime(r));
   const shown = grouped ? [...all].sort((a, b) => groupRank(a).localeCompare(groupRank(b)) || pinTime(b) - pinTime(a)) : all;
   const pinned = shown.filter((r) => pinTime(r));
   let h = '';
-  const termRow = (t) => row(1, { name: termLabel(t), drag: t.key,
-    btns: !t.pin || t.postponed ? '' : pins[t.pin] ? pinControl(t.pin, true) : '<span class="acts">' + pinControl(t.pin, false) + '</span>',
+  const termRow = (t) => row(1, { name: termLabel(t), drag: t.side ? '' : t.key,
+    btns: !t.pin || t.postponed || t.side ? '' : pins[t.pin] ? pinControl(t.pin, true) : '<span class="acts">' + pinControl(t.pin, false) + '</span>',
     act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
   // A drop in the postponed rows postpones a terminal row. Without them, a drag
   // shows an empty postponed header in their place.
@@ -1810,7 +1814,7 @@ function render() {
     const shut = key === POSTPONED ? 1 : 0;
     if (key !== null && key !== header) {
       if (header === POSTPONED) h += '</div>';
-      if (key === LANDED && !zone) h += dropZone();
+      if ((key === LANDED || key === SIDE) && !zone) h += dropZone();
       if (key === POSTPONED) {
         zone = true;
         h += '<div class="drop">';
@@ -1856,6 +1860,8 @@ function render() {
       + '" aria-label="Open Codex for this PR">&gt;_</span>' : '';
     const claudeHtml = r.pr && !r.landed && !own.some((t) => t.claude || t.codex) && !away.some((a) => a.kind === 'claude') ? '<span class="claude' + other('claude') + '" data-claude="' + esc(r.repoPath) + '" title="'
       + esc('Claude: open the terminal for ' + r.name + ': show its session without a prompt, or start one' + lastNote) + '">✻</span>' : '';
+    const startHtml = r.side ? '<span class="claude" data-claude="' + esc(r.repoPath) + '" title="New Claude session in ' + esc(r.name) + '">✻</span>'
+      + '<span class="codex" role="button" tabindex="0" data-codex="' + esc(r.repoPath) + '" title="New Codex session in ' + esc(r.name) + '">&gt;_</span>' : '';
     // A PR that ci case linked to a Kylie Case opens the Case in the browser.
     const caseNumber = r.pr && r.pr.caseNumber;
     const caseHtml = caseNumber ? '<span class="case" data-case="' + esc(r.repoPath) + '" title="'
@@ -1867,7 +1873,7 @@ function render() {
     const pinned = !!pinTime(r);
     const pinHtml = r.pr && !r.postponed ? pinControl(r.repoPath, pinned) : '';
     // Under the mouse: the start controls, the Case and the pin of an unpinned row.
-    const acts = claudeHtml + codexHtml + caseHtml + (pinned ? '' : pinHtml);
+    const acts = startHtml + claudeHtml + codexHtml + caseHtml + (pinned ? '' : pinHtml);
     // A PR worktree's branch only ever repeats its folder name, so the row shows
     // the CI label instead — the same text the sessions working here are titled
     // with, collapsed or not. Everything else keeps naming its branch.
@@ -3739,14 +3745,13 @@ function claudeTerminal(cwd, args, env, source = 'claude.restore') {
 }
 
 // New Claude Session (Ctrl+Shift+N): a new claude in the window's first folder,
-// with no PR, so its first prompt decides the PR.
-function newClaudeSession(arg) {
+// with no PR, so its first prompt decides the PR. The side project's control
+// starts one in its checkout.
+function newClaudeSession(source, cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir()) {
   if (!agentExecutable('claude')) {
     vscode.window.showErrorMessage('Minion HQ: the claude CLI is not on PATH or in ~/.local/bin');
     return;
   }
-  const source = commandSource('claude.new', arg);
-  const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
   showTerminal(claudeTerminal(cwd, [], undefined, source), source);
 }
 
@@ -4255,6 +4260,12 @@ function compareRepoPaths(a, b) {
     || a.localeCompare(b);
 }
 
+// Simon's side project: its checkout and its sessions have their own section,
+// which a title button shows and hides.
+const SIDE = { path: '/home/azrael/fluestermiete', title: /fl(?:ü|u\u0308|ue)stermiete/i };
+const SIDE_OFF_KEY = 'minionHq.sideOff'; // the section is hidden
+const inSide = (dir) => dir === SIDE.path || dir.startsWith(SIDE.path + '/');
+
 const PINS_KEY = 'minionHq.pins';
 const BY_PR_KEY = 'minionHq.byPr'; // the rows follow their PR number in place of their group
 const SESSION_PIN = 'session:'; // a Claude session's pin key, before its id
@@ -4454,6 +4465,17 @@ class StatsViewProvider {
     return !!(this.store && this.store.get(BY_PR_KEY));
   }
 
+  // The section of the side project shows until its title button hides it; the
+  // choice stays in the global state on this machine.
+  side() {
+    return !!this.store && !this.store.get(SIDE_OFF_KEY);
+  }
+
+  async showSide(on) {
+    await this.store.update(SIDE_OFF_KEY, !on);
+    vscode.commands.executeCommand('setContext', 'scmDiffStats.side', on);
+  }
+
   // The title button switches the rows between their groups and their PR
   // order; the choice stays in the global state on this machine.
   async sortByPr(on) {
@@ -4631,25 +4653,28 @@ class StatsViewProvider {
       const codex = t.creationOptions?.env?.MINION_HQ_CODEX;
       const hold = pin || (codex ? CODEX_HOLD + codex : null); // keeps the postpone across a window restart
       const match = terminalMatch(t, look, prs);
-      return { key, look, pin, hold, match, postponed: match.row ? match.row.postponed : postponed.has(hold || key) };
+      const side = !match.row && match.via !== 'shell' && (inSide(look.cwd || '') || SIDE.title.test(look.label));
+      return { key, look, pin, hold, match, side,
+        postponed: match.row ? match.row.postponed : side ? !this.side() : postponed.has(hold || key) };
     };
   }
 
   // The window's terminals in opening order, each with its label and its PR
-  // row, if any.
+  // row, if any, without those of the hidden side project.
   terminals() {
     if (!this.terminalList) return [];
     const lookup = this.terminalLookup();
     const active = vscode.window.activeTerminal;
-    return userTerminals().map((t) => {
-      const { key, look, pin, match, postponed } = lookup(t);
+    return userTerminals().flatMap((t) => {
+      const { key, look, pin, match, side, postponed } = lookup(t);
+      if (side && postponed) return [];
       const codex = !!t.creationOptions?.env?.MINION_HQ_CODEX;
       const claude = !codex && runsClaude(t, look);
       const wait = codex ? look.wait : claudeWaitLabel(look.label, terminalSessions.get(t), this.waitCache);
       terminalTrace?.state(t, match, codex ? 'codex' : claude ? 'claude' : 'other', look.label);
       return { key, name: look.label, ...(wait ? { wait } : {}), repoPath: match.row?.repoPath ?? null, active: t === active,
         claude, ...(codex ? { codex } : {}),
-        fable: claude && /fable/i.test(terminalModel(t) || ''), ...(claude && terminalSessions.get(t) ? { pid: terminalSessions.get(t).pid } : {}), pin, ...(postponed ? { postponed: true } : {}) };
+        fable: claude && /fable/i.test(terminalModel(t) || ''), ...(claude && terminalSessions.get(t) ? { pid: terminalSessions.get(t).pid } : {}), pin, ...(side ? { side } : {}), ...(postponed ? { postponed: true } : {}) };
     });
   }
 
@@ -4711,12 +4736,14 @@ class StatsViewProvider {
       if (Array.isArray(m.paths)) this.rowOrder = m.paths;
     } else if (m.type === 'codex') {
       const repo = this.row(m.repoPath);
-      if (repo?.pr && !repo.landed && !this.terminals().some(t => t.repoPath === m.repoPath && t.claude)) {
+      if (repo?.side) await openCodex(null, repo.repoPath, 'codex.side');
+      else if (repo?.pr && !repo.landed && !this.terminals().some(t => t.repoPath === m.repoPath && t.claude)) {
         await openCodex(repo);
       }
     } else if (m.type === 'claude') {
       const repo = this.row(m.repoPath);
-      if (repo && repo.pr && !repo.landed) await this.claudeControl(repo);
+      if (repo?.side) newClaudeSession('claude.side', repo.repoPath);
+      else if (repo && repo.pr && !repo.landed) await this.claudeControl(repo);
     } else if (m.type === 'pin') {
       await this.togglePin(m.key);
     } else if (m.type === 'postpone') {
@@ -5167,7 +5194,7 @@ function registerTerminals(context, provider) {
       provider.pushTerminals();
     }),
     { dispose: () => clearInterval(provider.terminalTimer) });
-  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', newClaudeSession));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', arg => newClaudeSession(commandSource('claude.new', arg))));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.finish', () => provider.finishCodex()));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.new',
     arg => openCodex(null, KYLIE, commandSource('codex.new', arg))));
@@ -5220,6 +5247,15 @@ function activate(context) {
     })
   );
 
+  const showSide = async (on) => {
+    await provider.showSide(on);
+    await syncRepos();
+    provider.push();
+  };
+  vscode.commands.executeCommand('setContext', 'scmDiffStats.side', provider.side());
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.showSide', () => showSide(true)));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.hideSide', () => showSide(false)));
+
   let timer;
   let discoveryPromise = null;
   let discoveryPending = false;
@@ -5254,6 +5290,8 @@ function activate(context) {
   // every worktree of every known repo gets a row, even when it is not a
   // workspace folder (ci new creates worktrees without touching the workspace)
   const expandWorktrees = async (paths) => {
+    const side = provider.side();
+    if (side && fs.existsSync(path.join(SIDE.path, '.git'))) paths = [...paths, SIDE.path];
     const all = new Set(paths);
     const discovered = new Set();
     for (const p of paths) {
@@ -5273,7 +5311,7 @@ function activate(context) {
       }
     }
     const patterns = excludePatterns();
-    return [...all].filter((p) => !excludedPath(p, patterns));
+    return [...all].filter((p) => !excludedPath(p, patterns) && (side || !inSide(p)));
   };
 
   const wireGitApi = async () => {

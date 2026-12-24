@@ -64,6 +64,30 @@ header, in the order above; the pinned, postponed and landed headers stay.
 The button shows the other order: Sort by PR Number or Group by App. The
 choice is kept in the extension's global state on this machine.
 
+## Side project
+
+Flüstermiete is a side project of Simon with a lower priority than Kylie. It
+has its own section that he can show and hide (Simon, 2026-12-24). The section
+follows last, after `landed`, under one open `Flüstermiete` header with its
+row count, also when the rows are sorted by PR. It holds:
+
+- the checkout `/home/azrael/fluestermiete` and its worktrees, once the
+  checkout exists; it needs no workspace folder;
+- each terminal without a PR row whose folder is in that checkout, or whose
+  label contains `Flüstermiete` or `Fluestermiete`. The shells `bash local`,
+  `bash prd` and `dobby` stay in the `terminals` group. These rows have no pin
+  control and no drag, and they do not count as `terminals`.
+
+Under the mouse, the checkout row shows a Claude and a Codex control. Each
+click starts a new session in the checkout, without a prompt.
+
+A title button hides and shows the section: an open eye while it shows, a
+closed eye while it is hidden. While it is hidden, its rows do not appear, its
+checkout is not scanned, and the terminal keys and the choice after a closed
+terminal skip its terminals. Its sessions keep running and are restored after
+a window restart. The choice is kept in the extension's global state on this
+machine; at first the section shows.
+
 ## Loading
 
 At activation, the side bar shows the Minion HQ view. The keyboard focus

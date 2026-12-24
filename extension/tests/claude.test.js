@@ -931,7 +931,7 @@ async function spawnChild(t, word, ...args) {
   return child;
 }
 
-test('a `claude attach` terminal has the model of its background session, and is recorded with its job', async (t) => {
+test('a `claude attach` terminal shows its background session as another session, and is recorded with its job', async (t) => {
   const f = fixture(t);
   const record = (pid, id, start = procStart(pid)) => fs.writeFileSync(path.join(f.sessions, pid + '.json'), JSON.stringify({
     pid, procStart: start, entrypoint: 'cli', cwd: f.workspace, startedAt: 2000, kind: 'bg', sessionId: id + '-0000-4000-8000-000000000000', jobId: id }));
@@ -961,8 +961,13 @@ test('a `claude attach` terminal has the model of its background session, and is
   assert.equal(f.terminalModel(shown), 'claude-fable-5-2');
   assert.equal(f.terminalModel(gone), null, 'a job without a session record has no model');
   f.provider.terminalList = new f.TerminalList();
+  const waits = path.join(f.env.HOME, '.claude', 'kylie-waits');
+  fs.mkdirSync(waits, { recursive: true });
+  fs.writeFileSync(path.join(waits, session + '.json'), JSON.stringify({ waiter: id, kind: 'pr', serial: '9', since: 3 }));
   const row = f.provider.terminals()[0];
-  assert.deepEqual([row.repoPath, row.fable, row.pin, row.pid], [f.repo, true, null, undefined]);
+  assert.deepEqual([row.repoPath, row.fable, row.pin, row.pid], [f.repo, true, 'session:' + id, session]);
+  shown.name = '⏰ pr-7 fork';
+  assert.equal(f.provider.terminals()[0].wait, 'PR 9');
 
   record(session, '22222222', '1');
   await f.claudeTerminalSessions();

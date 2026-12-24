@@ -44,7 +44,7 @@ function fixture(t) {
     setInterval: fn => fn, clearInterval() {},
   };
   const api = vm.runInNewContext(source +
-    '\n({ Prompts, ClaudePromptLog, claudePromptText, terminalSessions, backgroundSessions, StatsViewProvider, TerminalList });', context);
+    '\n({ Prompts, ClaudePromptLog, claudePromptText, terminalSessions, StatsViewProvider, TerminalList });', context);
   const provider = new api.StatsViewProvider();
   provider.terminalList = new api.TerminalList();
   provider.terminalList.readPanes = done => done();
@@ -143,16 +143,6 @@ test('a Claude terminal shows its prompts and the background tasks of its last t
   writeTasks(session.started - 1, [{ id: 'b1', type: 'shell', status: 'running', description: 'old' }]);
   await panel.refresh();
   assert.deepEqual(posted.at(-1), { tasks: { at: null, list: [] } }, 'tasks of an earlier process ended with it');
-});
-
-test('a `claude attach` terminal shows the prompts of its background session', async t => {
-  const { panel, terminal, session, backgroundSessions, commands, posted, file } = fixture(t);
-  fs.writeFileSync(file, transcript().prompt('hello'));
-  await panel.select(terminal);
-  backgroundSessions.set(terminal, session);
-  panel.rescan();
-  await t.waitFor(() => assert.deepEqual(posted.flatMap(m => m.rows || []).map(r => r.text), ['hello']));
-  assert.deepEqual(commands.at(-1), ['setContext', 'scmDiffStats.promptsActive', true]);
 });
 
 test('a scan that finds another session or none selects the terminal again; Codex has no tasks', async t => {

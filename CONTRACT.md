@@ -356,8 +356,7 @@ For Codex, use the pane process to identify one loaded thread. For a shared
 server, require a unique exact thread name in the Codex index and a loaded log.
 Never pick the newest log or use a partial title. While the choice is
 unclear, show no prompts. For Claude, read the transcript of the session that
-the scan found below the terminal, or of the background session that its
-`claude attach` shows. A scan that finds another session or none
+the scan found for the terminal. A scan that finds another session or none
 selects the terminal again. Use the existing agent scan and the terminal
 timer, shared by both visible views. A hidden prompts view reads no log.
 
@@ -580,9 +579,10 @@ symbol of its label, or `›_`. The row of an agent terminal starts with the
 same mark, and the mark replaces the glyph at the start of the label. When
 the last reply of a terminal's Claude session came from a Fable model, its
 mark is purple and the mark's tooltip ends with `· Fable`. The agent scan
-finds the session of each terminal; the model comes from the last reply in
-the session's transcript, so a `/model` choice shows with the next reply. A
-`claude attach` terminal shows the model of its background session.
+finds the session of each terminal; the session of a `claude attach` terminal
+is its background session, with the same prompts, pin, postpone, wait and
+model as another session. The model comes from the last reply in the session's
+transcript, so a `/model` choice shows with the next reply.
 While a terminal of the PR runs Claude, its mark
 replaces the PR row's Claude control. A terminal runs Claude when the Claude
 control opened it, when it shows a claude tmux session, or when its label
@@ -757,9 +757,9 @@ terminal (see Terminals in rows). A scanned session without a terminal in
 this window has its own mark, such as a background session, an automatic job
 or a Codex review: its tooltip names the session and its process, and a click
 is the Claude or the Codex click of the PR. A Claude terminal stands for the
-scanned session of its session process. A terminal without such a process,
-such as a Codex terminal or a `claude attach` terminal, stands for one
-scanned session of its kind. A Claude session waits for a prompt when its
+scanned session of its session process, and a `claude attach` terminal for its
+background session. A terminal without such a process, such as a Codex
+terminal, stands for one scanned session of its kind. A Claude session waits for a prompt when its
 session record has the status `idle`. The row `kylie` shows no mark: the
 terminal rows show its sessions.
 

@@ -3140,7 +3140,7 @@ class Prompts {
     const selection = ++this.selection;
     this.terminal = terminal;
     this.key = terminal?.creationOptions?.env?.MINION_HQ_CODEX;
-    this.claude = this.key ? null : shownSession(terminal);
+    this.claude = this.key ? null : terminalSessions.get(terminal);
     this.forget();
     this.clear();
     const shown = !!(this.key || this.claude);
@@ -3157,7 +3157,7 @@ class Prompts {
   rescan() {
     const terminal = this.terminal;
     if (!terminal || this.key) return;
-    const session = shownSession(terminal);
+    const session = terminalSessions.get(terminal);
     if (session?.id !== this.claude?.id) this.select(terminal);
     else this.claude = session;
   }
@@ -3831,14 +3831,10 @@ async function claudeTerminalSessions(tmux = NO_TMUX) {
     if (terminal.exitStatus) continue;
     const pane = tmux.sessions.find((s) => s.name === tmuxTerminals.get(terminal));
     const pid = pane ? pane.pid : await terminal.processId;
-    const session = pid && claudeInTree(pid);
+    const session = pid && (claudeInTree(pid) || attachedSession(pid));
     if (session) terminalSessions.set(terminal, session);
     else terminalSessions.delete(terminal);
-    const background = pid && !session && attachedSession(pid);
-    if (background) backgroundSessions.set(terminal, background);
-    else backgroundSessions.delete(terminal);
-    const shown = session || background;
-    if (shown && !sessions.some((s) => s.id === shown.id)) sessions.push(shown);
+    if (session && !sessions.some((s) => s.id === session.id)) sessions.push(session);
   }
   return sessions;
 }
@@ -3978,10 +3974,9 @@ function claudeReplyModel(line) {
   return typeof model === 'string' && model !== '<synthetic>' ? model : null;
 }
 
-// The Claude session that each terminal of this window showed at the last scan.
+// The Claude session that each terminal of this window showed at the last scan,
+// also the background session of a `claude attach` terminal.
 const terminalSessions = new WeakMap(); // terminal → { id, cwd, started, pid }
-// The background session that each `claude attach` terminal showed at the last scan.
-const backgroundSessions = new WeakMap(); // terminal → { id, cwd, started, pid }
 
 function claudeTranscript(session) {
   return path.join(process.env.HOME || '', '.claude', 'projects',
@@ -3989,14 +3984,11 @@ function claudeTranscript(session) {
 }
 const replyModels = new Map(); // transcript → { size, model }
 
-// The Claude session that a terminal shows, also through `claude attach`.
-const shownSession = (terminal) => terminalSessions.get(terminal) || backgroundSessions.get(terminal);
-
 // The model of the last reply in the transcript of a Claude session, or null
 // before the first reply. A /model choice shows with the next reply. The
 // transcript is read again only after it grew.
 function terminalModel(terminal) {
-  const session = shownSession(terminal);
+  const session = terminalSessions.get(terminal);
   return session ? sessionModel(session) : null;
 }
 

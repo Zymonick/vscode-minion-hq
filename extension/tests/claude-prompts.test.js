@@ -45,7 +45,7 @@ function fixture(t) {
     setInterval: fn => fn, clearInterval() {},
   };
   const api = vm.runInNewContext(source +
-    '\n({ Prompts, ClaudePromptLog, claudePromptText, terminalSessions, StatsViewProvider, TerminalList });', context);
+    '\n({ Prompts, ClaudePromptLog, briefingPrompt, claudePromptText, terminalSessions, StatsViewProvider, TerminalList });', context);
   const provider = new api.StatsViewProvider();
   provider.terminalList = new api.TerminalList();
   provider.terminalList.readPanes = done => done();
@@ -111,6 +111,54 @@ test('a prompt carries its pasted images, and a click opens one in the floating 
   assert.match(uri.fsPath, /\/minion-hq-prompts\/[0-9a-f]{16}\.png$/);
   assert.deepEqual(fs.readFileSync(uri.fsPath), bytes);
   assert.equal(fs.statSync(uri.fsPath).mode & 0o777, 0o600);
+});
+
+test('a prompt that Claude wrote for its fork shows which words the person typed', async t => {
+  const { ClaudePromptLog, file } = fixture(t);
+  const tr = transcript();
+  const call = command => tr.row({ type: 'assistant', message: { role: 'assistant',
+    content: [{ type: 'tool_use', id: 'x', name: 'Bash', input: { command } }] } });
+  const task = 'Open a PR for the «Sale» page.\n\nSimon chose B: «B. Mark first». He wrote: «the page is «slow» and I want it fast».\n\nScope: only the page.';
+  const launch = texts => call(texts.map(text => "scripts/fork-session <<'FORK_PR_TASK'\n" + text + '\nFORK_PR_TASK').join('\n'));
+  fs.writeFileSync(file, tr.prompt('[Image #1] Open a PR for the «Sale» page.\nPlease assess this.')
+    + tr.prompt('the page is «slow»\nand I want it fast, soon') + tr.prompt('B')
+    + launch(['Another task', task]) + tr.prompt(task) + tr.reply('a') + tr.prompt('Scope: only the page.'));
+  const { rows } = plain(await new ClaudePromptLog(file).read());
+  assert.deepEqual(rows.map(r => r.blocks?.map(b => b.by)), [undefined, undefined, undefined, ['person', 'agent'], undefined]);
+  const [own, agent] = rows[3].blocks;
+  assert.deepEqual(own.spans, [{ text: 'Open a PR for the «Sale» page.' }]);
+  assert.deepEqual(agent.spans, [{ text: 'Simon chose B: «B. Mark first». He wrote: «' },
+    { text: 'the page is «slow» and I want it fast', typed: true }, { text: '».\n\nScope: only the page.' }]);
+});
+
+test('the parent of a fork keeps its next prompt as typed', async t => {
+  const { ClaudePromptLog, file } = fixture(t);
+  const tr = transcript();
+  fs.writeFileSync(file, tr.prompt('two PRs') + tr.row({ type: 'assistant', message: { role: 'assistant',
+    content: [{ type: 'tool_use', id: 'x', name: 'Bash', input: { command: "scripts/fork-session <<'T'\nPart A\nT" } }] } })
+    + tr.prompt('A'));
+  const { rows } = plain(await new ClaudePromptLog(file).read());
+  assert.deepEqual(rows.map(r => [r.text, r.blocks]), [['two PRs', undefined], ['A', undefined]]);
+});
+
+test('a prompt of a plugin, a script or Minion HQ is automatic', async t => {
+  const { ClaudePromptLog, briefingPrompt, file } = fixture(t);
+  const tr = transcript();
+  const automatic = ['Automatically requested by `ci postland`: fix it.', briefingPrompt('7'), briefingPrompt('7', 'Codex')];
+  fs.writeFileSync(file, tr.prompt('PR 7 has landed. Continue.', { origin: { kind: 'plugin', asUser: true } })
+    + automatic.map(text => tr.prompt(text)).join('') + tr.prompt('PR 7 has landed, check it'));
+  const { rows } = plain(await new ClaudePromptLog(file).read());
+  assert.deepEqual(rows.map(r => r.blocks?.map(b => b.by)), [['auto'], ['auto'], ['auto'], ['auto'], undefined]);
+});
+
+test('a prompt typed while Claude works is a prompt; a notification in the queue is none', async t => {
+  const { ClaudePromptLog, file } = fixture(t);
+  const tr = transcript();
+  const queued = (prompt, extra) => tr.row({ type: 'attachment',
+    attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, prompt, ...extra } });
+  fs.writeFileSync(file, tr.prompt('one') + queued('two') + queued('from a session', { origin: { kind: 'peer' }, isMeta: true })
+    + queued('done', { commandMode: 'task-notification', origin: { kind: 'task-notification' } }) + tr.reply('a') + tr.prompt('three'));
+  assert.deepEqual(texts(await new ClaudePromptLog(file).read()), ['one', 'two', 'three']);
 });
 
 test('a rewind drops the prompts after the row it continues from; a compaction drops none', async t => {

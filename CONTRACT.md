@@ -392,10 +392,22 @@ temporary folder. Show `[Image]` for a Codex image whose file is gone. Load
 images only from the log. Treat text as plain text. Never send input to the terminal.
 Exclude instructions, replies, tool results and subagent logs. For Claude, a
 prompt has the origin human, or a plugin that speaks as the person; show a
-slash command as typed and leave out the blocks that Claude Code adds. Follow
+slash command as typed and leave out the blocks that Claude Code adds. A
+prompt typed while Claude works is a prompt of the list. Follow
 new prompts at the end, and keep the position of a reader above the end.
 Read complete new records after the initial read. A rewind removes the
 reverted turns. Keep the list in memory only.
+
+Show who wrote each text (Simon, 2026-12-24). The text that the person typed
+is plain. Show other text in a coloured block with its writer:
+
+- «Written by Claude»: the first prompt of a fork that `scripts/fork-session`
+  started. Claude Code logs it as typed, so compare it with the command of the
+  parent in the same log. A line of it that equals a line of an earlier typed
+  prompt, or repeats at least five words of one, is plain outside the block. A
+  quote of such words keeps the text colour of the person inside the block.
+- «Automatic»: a prompt of a plugin, of `scripts/ci`, of the command `switch`,
+  of the makemigrations command, or the briefing of Minion HQ.
 
 For Claude, show the background tasks below the prompts, fixed at the bottom of
 the view: their number and the time of the last turn end, then at most six

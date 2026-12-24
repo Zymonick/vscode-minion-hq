@@ -2690,6 +2690,14 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
   font-variant-numeric: tabular-nums; margin-bottom: 4px; }
 .meta b { color: var(--vscode-textLink-foreground); }
 .prompt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.block { margin-top: 8px; padding: 5px 8px 7px; border-left: 3px solid var(--by); color: var(--vscode-descriptionForeground);
+  background: color-mix(in srgb, var(--by) 9%, transparent); }
+.meta + .block { margin-top: 0; }
+.block + .prompt { margin-top: 8px; }
+.agent { --by: var(--vscode-charts-orange, #d18616); }
+.auto { --by: var(--vscode-descriptionForeground); }
+.block b { display: block; font-size: 0.92em; color: var(--by); margin-bottom: 2px; }
+.block q { quotes: none; color: var(--vscode-sideBar-foreground); }
 </style></head>
 <body>
 <p id="notice" role="status">Waiting for the session…</p>
@@ -2702,16 +2710,30 @@ const footer = document.querySelector('footer'), head = footer.querySelector('p'
 const clock = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
 const time = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit'});
 const TASKS_SHOWN = 6;
-function row({ text, at, images = [] }, n) {
-  const li = document.createElement('li'), meta = document.createElement('div');
-  const number = document.createElement('b'), content = document.createElement('div');
+const WRITERS = { agent: '✻ Written by Claude', auto: 'Automatic' };
+function row({ text, at, images = [], blocks = [{ by: 'person', spans: [{ text }] }] }, n) {
+  const li = document.createElement('li'), meta = document.createElement('div'), number = document.createElement('b');
   meta.className = 'meta';
   number.textContent = '#' + n;
   meta.append(number, Number.isFinite(Date.parse(at)) ? clock.format(new Date(at)) : '');
-  content.className = 'prompt';
-  content.textContent = text;
-  li.append(meta, content, ...images.map(image));
+  li.append(meta, ...blocks.map(block), ...images.map(image));
   return li;
+}
+// The text that the person typed is plain. Other text stands in a coloured block with its writer.
+function block({ by, spans }) {
+  const div = document.createElement('div'), writer = document.createElement('b');
+  div.className = 'prompt';
+  if (WRITERS[by]) {
+    div.classList.add('block', by);
+    writer.textContent = WRITERS[by];
+    div.append(writer);
+  }
+  for (const { text, typed } of spans) {
+    const span = document.createElement(typed ? 'q' : 'span');
+    span.textContent = text;
+    div.append(span);
+  }
+  return div;
 }
 function image(src) {
   const button = document.createElement('button'), img = document.createElement('img');
@@ -2910,6 +2932,68 @@ async function openPromptImage(uri) {
   }
 }
 
+// Prompts that a script, a mod or Minion HQ writes: ci, switch, the briefing and
+// the output of makemigrations.
+const AUTOMATIC_PROMPT = /^(?:Automatically requested by `|Automatic todo «|Work in \/\S+\. |PR \d+ has no \w+ session yet\. |I ran makemigrations in \/)/;
+const automaticBlocks = text => [{ by: 'auto', spans: [{ text }] }];
+
+// The blocks of a prompt that an agent wrote for a session that it started. A
+// line or a quote is the person's when it equals a line of a typed prompt or
+// repeats at least five words of one. The rest is the agent's.
+const TYPED_WORDS = 5;
+function agentBlocks(text, typed) {
+  const words = s => s.replace(/\[Image #\d+\]/g, '').replace(/\s+/g, ' ').trim();
+  // /fork-pr <task>: the task is the text after the command
+  const prompts = typed.map(t => t.replace(/^\/[\w:-]+\s+/, ''));
+  const known = prompts.map(words).join('\n');
+  const lines = new Set(prompts.flatMap(t => t.split('\n').map(words)).filter(Boolean));
+  const isTyped = s => lines.has(s) || s.split(' ').length >= TYPED_WORDS && known.includes(s);
+  const quotes = [];
+  for (const { index } of text.matchAll(/[«“"]/g)) {
+    const from = index + 1;
+    if (quotes.length && from <= quotes.at(-1).to) continue;
+    // The longest quote first: a typed prompt can hold quotes of its own.
+    const ends = [...text.slice(from).matchAll(/[»”"]/g)].map(end => from + end.index).reverse();
+    const to = ends.find(end => isTyped(words(text.slice(from, end))));
+    if (to) quotes.push({ from, to });
+  }
+  const blocks = [];
+  let at = 0;
+  for (const line of text.split('\n')) {
+    const start = at, end = at += line.length;
+    at++;
+    const inside = quotes.filter(q => q.from < end && q.to > start);
+    const by = !line.trim() && blocks.length ? blocks.at(-1).by : !inside.length && isTyped(words(line)) ? 'person' : 'agent';
+    if (blocks.at(-1)?.by === by) blocks.at(-1).spans.push({ text: '\n' });
+    else blocks.push({ by, spans: [] });
+    const { spans } = blocks.at(-1);
+    let done = start;
+    for (const q of inside) {
+      const from = Math.max(q.from, start), to = Math.min(q.to, end);
+      spans.push({ text: text.slice(done, from) }, { text: text.slice(from, to), typed: true });
+      done = to;
+    }
+    spans.push({ text: text.slice(done, end) });
+  }
+  // One span for the neighbours of one writer, without the blank lines at the end of a block.
+  for (const block of blocks) {
+    block.spans = block.spans.reduce((spans, { text, typed }) => {
+      if (spans.length && spans.at(-1).typed === typed) spans.at(-1).text += text;
+      else if (text) spans.push({ text, typed });
+      return spans;
+    }, []);
+    const last = block.spans.at(-1);
+    if (last) last.text = last.text.trimEnd();
+  }
+  return blocks;
+}
+
+// The commands of an assistant row that start forks of the session, each on its own lines.
+function forkCommand(content) {
+  return Array.isArray(content) ? content.map(part => part?.type === 'tool_use' && part.input?.command)
+    .filter(command => typeof command === 'string' && command.includes('fork-session')).map(command => '\n' + command + '\n').join('') : '';
+}
+
 // Consume only complete records. A user-role response_item may be injected
 // context or a duplicate of the human input, so it is never a prompt.
 class PromptLog {
@@ -2944,7 +3028,8 @@ class PromptLog {
       const found = p.item.content.map(promptImage), images = found.filter(Boolean);
       const text = p.item.content.map((part, i) => part?.type === 'text' ? part.text
         : /image/i.test(part?.type) ? !found[i] && '[Image]' : part?.name).filter(Boolean).join('\n');
-      this.rows.push({ at, text: text || (images.length ? '' : '[Attachment]'), images, turn: p.turn_id });
+      this.rows.push({ at, text: text || (images.length ? '' : '[Attachment]'), images, turn: p.turn_id,
+        blocks: AUTOMATIC_PROMPT.test(text) ? automaticBlocks(text) : undefined });
     } else if (p?.type === 'user_message' && typeof p.message === 'string') {
       this.rows.push({ at, text: p.message || '[Attachment]' });
     }
@@ -2970,7 +3055,7 @@ class PromptLog {
       }
     }
     if (!this.reset && this.rows.length === start) return null;
-    const rows = this.rows.slice(this.reset ? 0 : start).map(({text, at, images}) => ({text, at, images}));
+    const rows = this.rows.slice(this.reset ? 0 : start).map(({text, at, images, blocks}) => ({text, at, images, blocks}));
     const reset = this.reset;
     this.reset = false;
     return { reset, rows, notice: this.rows.length ? '' : 'No prompts yet.' };
@@ -3014,10 +3099,13 @@ class ClaudePromptLog extends PromptLog {
     try { row = JSON.parse(line); } catch { return; }
     if (typeof row?.uuid !== 'string') return;
     this.parents.set(row.uuid, row.parentUuid ?? row.logicalParentUuid ?? null);
-    const origin = row.origin;
-    if (row.type !== 'user' || row.isMeta || row.isSidechain || row.isCompactSummary
+    if (row.type === 'assistant' && !row.isSidechain) this.forks += forkCommand(row.message?.content);
+    // A prompt typed while Claude works is an attachment of the running turn.
+    const queued = row.attachment?.type === 'queued_command' && row.attachment.commandMode === 'prompt' ? row.attachment : null;
+    const { origin, isMeta } = queued || row;
+    if (!queued && row.type !== 'user' || isMeta || row.isSidechain || row.isCompactSummary
       || !(origin?.kind === 'human' || origin?.kind === 'plugin' && origin.asUser === true)) return;
-    const content = row.message?.content;
+    const content = queued ? queued.prompt : row.message?.content;
     const text = claudePromptText(content);
     const images = [content].flat().map(promptImage).filter(Boolean);
     if (!text && !images.length) return;
@@ -3028,7 +3116,15 @@ class ClaudePromptLog extends PromptLog {
       for (const r of removed) this.prompts.delete(r.uuid);
       if (removed.length) this.reset = true;
     }
-    this.rows.push({ at: row.timestamp, text, images, uuid: row.uuid });
+    // Claude Code logs the first prompt of a fork as typed. The log of the fork
+    // holds the call of its parent that wrote this prompt.
+    let blocks;
+    if (origin.kind === 'plugin' || AUTOMATIC_PROMPT.test(text)) blocks = automaticBlocks(text);
+    else if (text && this.forks.includes('\n' + text + '\n')) {
+      blocks = agentBlocks(text, this.rows.filter(r => !r.blocks).map(r => r.text));
+    }
+    this.forks = '';
+    this.rows.push({ at: row.timestamp, text, images, blocks, uuid: row.uuid });
     this.prompts.add(row.uuid);
   }
 
@@ -3048,6 +3144,7 @@ class ClaudePromptLog extends PromptLog {
     super.restart();
     this.parents = new Map();
     this.prompts = new Set();
+    this.forks = '';
   }
 }
 

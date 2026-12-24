@@ -47,7 +47,9 @@ PR row for the full wait and terminal title.
 
 The **Prompts** view in the secondary side bar follows the active Minion HQ
 Codex terminal or Claude terminal. It shows each prompt in full, with its pasted
-images. Click an image to open it in full size. The view hides for plain shells. For
+images. Click an image to open it in full size. The text that you typed is plain; text
+that Claude wrote for a fork stands in an orange block, and an automatic prompt
+in a grey one. The view hides for plain shells. For
 Claude, its bottom shows the background tasks at the last turn end. If two
 Codex threads have the same title on a shared server, give the active thread a
 unique title with `/rename` in Codex.

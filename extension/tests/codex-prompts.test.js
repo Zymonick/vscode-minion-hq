@@ -84,6 +84,14 @@ test('an exact pane process wins, shared servers require one exact current name'
   assert.equal(resolve(), null, 'another terminal with a matching name');
 });
 
+test('a prompt of a script or of Minion HQ is automatic', async t => {
+  const {PromptLog,files:[file]} = fixture(t);
+  fs.writeFileSync(file, user('Work in /home/user/pr-7. You own this PR now.','t1')
+    + user('I ran makemigrations in /home/user/pr-7:\n\nNo changes','t2') + user('I ran makemigrations','t3'));
+  const {rows} = plain(await new PromptLog(file).read());
+  assert.deepEqual(rows.map(r=>r.blocks?.map(b=>b.by)),[['auto'],['auto'],undefined]);
+});
+
 test('user input only, with multiline text, attachments, malformed and split records and no duplicates', async t => {
   const {PromptLog,files:[file]} = fixture(t);
   const log = new PromptLog(file);

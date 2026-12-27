@@ -160,14 +160,30 @@ function view() {
   });
   const root = { innerHTML: '' }, posted = [], on = {};
   let receive, saved = 0;
+  // The rows of the terminals group, as the page shows them.
+  const orderRows = () => [...(root.innerHTML.match(/<div class="order">(.*?)<\/div><\/div>/)?.[1] || '').matchAll(/data-drag="([^"]*)"/g)]
+    .map((m) => ({ dataset: { drag: m[1] } }));
   vm.runInNewContext(getHtml('N').match(/<script nonce="N">([^]*)<\/script>/)[1], {
     acquireVsCodeApi: () => ({ getState: () => ({}), setState: () => { saved++; }, postMessage: (m) => posted.push(m) }),
     document: { getElementById: () => root, addEventListener: (type, handler) => { on[type] = handler; },
-      body: { classList: { add() {}, remove() {} } }, querySelectorAll: () => [] },
+      body: { classList: { add() {}, remove() {} } }, querySelectorAll: (selector) => (selector === '.order .row' ? orderRows() : []) },
     window: { addEventListener: (type, handler) => { if (type === 'message') receive = handler; } },
   });
   return { root, posted, send: (data) => receive({ data }), click: (ev) => on.click(ev), on, saved: () => saved };
 }
+
+// Stand-ins for a drag: the postponed rows, and an event on the dragged row
+// `drag`, on the postponed rows `drop` or on the row `over` of the terminals
+// group, which spans 100 px to 122 px. `marks` takes the class that shows a
+// drop on that row.
+const zone = { classList: { add() {}, remove() {} } };
+const dragEvent = ({ drag, drop, over, clientY, marks = [] } = {}) => ({ clientY, prevented: false,
+  preventDefault() { this.prevented = true; }, dataTransfer: { setData() {} },
+  target: { closest: (selector) => (selector === '[data-drag]' ? drag && { dataset: { drag } }
+    : selector === '.drop' ? drop || null
+    : selector === '.order .row' ? over && { dataset: { drag: over }, getBoundingClientRect: () => ({ top: 100, height: 22 }),
+      classList: { add: (cls) => marks.push(over + ' ' + cls) } }
+    : null) } });
 
 // The names of the shown rows; the postponed drop zone shows only during a drag.
 const names = (html) => [...html.replace(/<div class="drop drop-new">.*?<\/div><\/div>/, '')
@@ -300,27 +316,23 @@ test('a terminal row drags to the postponed rows and back, and the rows wait for
   const bash = { key: '1', name: 'bash local', repoPath: null, pin: null };
   const ideas = { key: '2', name: '✳ Ideas', repoPath: null, pin: 'session:s1' };
   const repos = [row('kylie'), row('pr-3')];
-  const zone = { classList: { add() {}, remove() {} } };
-  const target = (drag, drop) => ({ closest: (selector) => (selector === '[data-drag]' ? drag && { dataset: { drag } }
-    : selector === '.drop' ? drop : null) });
-  const event = (t) => ({ target: t, prevented: false, preventDefault() { this.prevented = true; }, dataTransfer: { setData() {} } });
   v.send({ type: 'data', terminals: [bash, ideas], pins: {}, repos });
   assert.deepEqual(names(v.root.innerHTML), ['terminals (2)', 'bash local', '✳ Ideas', 'kylie', 'pr-3']);
   assert.match(v.root.innerHTML, /<div class="row " draggable="true" data-drag="2" style="--depth:1" data-act="x\|2">/);
   assert.match(v.root.innerHTML, /<div class="drop drop-new"><div class="row grp" style="--depth:0" data-act=""><span class="twist"><\/span><span class="name">postponed<\/span>/,
     'without postponed rows, a drag shows an empty postponed header');
 
-  v.on.dragstart(event(target('2')));
+  v.on.dragstart(dragEvent({ drag: '2' }));
   const shown = v.root.innerHTML;
   v.send({ type: 'data', terminals: [bash], pins: {}, repos });
   assert.equal(v.root.innerHTML, shown, 'the rows stay in place while the drag runs');
-  const outside = event(target(null, null));
+  const outside = dragEvent();
   v.on.dragover(outside);
   assert.equal(outside.prevented, false, 'a terminal row that is not postponed drops only on the postponed rows');
-  const over = event(target(null, zone));
+  const over = dragEvent({ drop: zone });
   v.on.dragover(over);
   assert.equal(over.prevented, true);
-  v.on.drop(event(target(null, zone)));
+  v.on.drop(dragEvent({ drop: zone }));
   assert.deepEqual(plain(v.posted.at(-1)), { type: 'postpone', key: '2', on: true });
   v.on.dragend();
   assert.deepEqual(names(v.root.innerHTML), ['terminals (1)', 'bash local', 'kylie', 'pr-3']);
@@ -334,11 +346,11 @@ test('a terminal row drags to the postponed rows and back, and the rows wait for
   assert.doesNotMatch(v.root.innerHTML, /data-pin="session:s1"/, 'a postponed terminal row has no pin control');
   assert.deepEqual(plain(v.posted.filter((m) => m.type === 'order')).at(-1).keys, ['1', '2']);
 
-  v.on.dragstart(event(target('2')));
-  const inside = event(target(null, zone));
+  v.on.dragstart(dragEvent({ drag: '2' }));
+  const inside = dragEvent({ drop: zone });
   v.on.dragover(inside);
   assert.equal(inside.prevented, false, 'a postponed terminal row drops only outside the postponed rows');
-  v.on.drop(event(target(null, null)));
+  v.on.drop(dragEvent());
   assert.deepEqual(plain(v.posted.at(-1)), { type: 'postpone', key: '2', on: false });
   v.on.dragend();
 });
@@ -369,13 +381,9 @@ test('a PR row postpones and resumes with scripts/ci and loses its pin; a failur
 
 test('a PR row that has not landed drags to the postponed rows and back', () => {
   const v = view();
-  const zone = { classList: { add() {}, remove() {} } };
-  const target = (drag, drop) => ({ closest: (selector) => (selector === '[data-drag]' ? drag && { dataset: { drag } }
-    : selector === '.drop' ? drop : null) });
-  const event = (t) => ({ target: t, preventDefault() {}, dataTransfer: { setData() {} } });
   const drag = (from, to) => {
-    v.on.dragstart(event(target(from)));
-    v.on.drop(event(target(null, to)));
+    v.on.dragstart(dragEvent({ drag: from }));
+    v.on.drop(dragEvent({ drop: to }));
     v.on.dragend();
     return plain(v.posted.at(-1));
   };
@@ -387,4 +395,56 @@ test('a PR row that has not landed drags to the postponed rows and back', () => 
   assert.deepEqual(drag('/w/pr-5', null), { type: 'postpone', key: '/w/pr-5', on: false });
   v.send({ type: 'data', pins: {}, repos: [row('kylie'), row('pr-3')] });
   assert.match(v.root.innerHTML, /drop-new/, 'without a terminal row, a PR row also has a drop target');
+});
+
+test('a drop inside the terminals group orders its terminals; a Claude session and a Codex terminal keep their place across a window restart', async () => {
+  const stored = {};
+  const list = { track: (t) => t.key, look: (t) => ({ label: t.label }) };
+  const codex = (key, name) => ({ key, label: '◇ Codex', creationOptions: { env: { MINION_HQ_CODEX: name } } });
+  const places = (h) => plain(h.sent.at(-1).terminals).map((t) => [t.key, t.at]);
+  const h = host(stored);
+  h.provider.terminalList = list;
+  Object.assign(h.session('s1'), { key: 'terminal-1', label: '✳ Ideas' });
+  h.vscode.window.terminals.push({ key: 'terminal-2', label: 'bash local' }, codex('terminal-3', 'new-a1'));
+  h.provider.pushTerminals();
+  assert.deepEqual(places(h), [['terminal-1', undefined], ['terminal-2', undefined], ['terminal-3', undefined]]);
+  await h.provider.onMessage({ type: 'move', keys: ['terminal-3', 'terminal-2', 'gone', 'terminal-1'] });
+  assert.deepEqual(places(h), [['terminal-1', 2], ['terminal-2', 1], ['terminal-3', 0]], 'the terminals stay in opening order with their place');
+  assert.deepEqual(stored['minionHq.terminalOrder'], ['codex:new-a1', 'session:s1'], 'a plain shell keeps its place only in this window');
+  // The restarted window shows the same sessions in new terminals.
+  const after = host(stored);
+  after.provider.terminalList = list;
+  Object.assign(after.session('s1'), { key: 'terminal-1', label: '✳ Ideas' });
+  after.vscode.window.terminals.push({ key: 'terminal-2', label: 'bash other' }, codex('terminal-3', 'new-a1'));
+  after.provider.pushTerminals();
+  assert.deepEqual(places(after), [['terminal-1', 1], ['terminal-2', undefined], ['terminal-3', 0]]);
+});
+
+test('the moved terminals lead the terminals group in their order, and a drop on a row of the group moves the dragged row before or after it', () => {
+  const v = view();
+  const term = (key, name, extra) => ({ key, name, repoPath: null, pin: null, ...extra });
+  const repos = [row('kylie'), row('pr-3')];
+  const marks = [];
+  const drag = (from, to, clientY) => {
+    const before = v.posted.length;
+    v.on.dragstart(dragEvent({ drag: from }));
+    const over = dragEvent({ over: to, clientY, marks });
+    v.on.dragover(over);
+    v.on.drop(dragEvent({ over: to, clientY }));
+    v.on.dragend();
+    return { prevented: over.prevented, posted: plain(v.posted.slice(before)) };
+  };
+  v.send({ type: 'data', terminals: [term('1', 'bash a'), term('2', 'bash b', { at: 4 }), term('3', 'bash c', { at: 0 }), term('4', 'bash d'),
+    term('5', 'bash e', { at: 2, postponed: true })], pins: {}, repos });
+  assert.deepEqual(names(v.root.innerHTML), ['terminals (4)', 'bash c', 'bash b', 'bash a', 'bash d', 'kylie', 'no group (1)', 'pr-3', 'postponed (1)']);
+  assert.deepEqual(plain(v.posted.filter((m) => m.type === 'order')).at(-1).keys, ['3', '2', '1', '4', '5'], 'the terminal keys follow the rows');
+
+  assert.deepEqual(drag('1', '3', 105), { prevented: true, posted: [{ type: 'move', keys: ['1', '3', '2', '4'] }] }, 'the upper half of a row');
+  assert.deepEqual(drag('3', '4', 120), { prevented: true, posted: [{ type: 'move', keys: ['2', '1', '4', '3'] }] }, 'the lower half of a row');
+  assert.deepEqual(drag('3', '2', 120), { prevented: true, posted: [{ type: 'move', keys: ['2', '3', '1', '4'] }] });
+  assert.deepEqual(marks, ['3 ins-before', '4 ins-after', '2 ins-after'], 'a line shows the place of the drop');
+  assert.deepEqual(drag('2', '2', 105), { prevented: false, posted: [] }, 'a row does not drop on itself');
+  assert.deepEqual(drag('5', '2', 105), { prevented: true, posted: [{ type: 'postpone', key: '5', on: false }] },
+    'a postponed row that drops on the group resumes and takes no place');
+  assert.deepEqual(drag('/w/pr-3', '2', 105), { prevented: false, posted: [] }, 'a PR row takes no place in the group');
 });

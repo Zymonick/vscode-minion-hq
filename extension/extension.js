@@ -1406,6 +1406,8 @@ function getHtml(nonce) {
   .drop-new { display: none; }
   body.dragging .drop-new { display: block; }
   .drop.drop-on { background: var(--vscode-list-dropBackground); outline: 1px dashed var(--vscode-focusBorder); outline-offset: -1px; }
+  .row.ins-before { box-shadow: inset 0 2px 0 var(--vscode-list-dropBetweenBackground, var(--vscode-focusBorder)); }
+  .row.ins-after { box-shadow: inset 0 -2px 0 var(--vscode-list-dropBetweenBackground, var(--vscode-focusBorder)); }
   .prst, .pr-origin, .pr-custom-label, .pr-conflicts { margin-left: 7px; font-size: .85em; font-weight: 600; cursor: default; }  .pr-origin, .pr-custom-label { color: var(--vscode-descriptionForeground); }
   .pr-conflicts { color: var(--vscode-editorWarning-foreground, #cca700); }
   .prst-landed { color: var(--vscode-charts-blue, #75beff); }
@@ -1791,11 +1793,15 @@ function render() {
     zone = true;
     return '<div class="drop drop-new">' + row(0, { grp: true, name: 'postponed' }) + '</div>';
   };
+  // The terminals that the user moved lead in their order; the others follow
+  // in opening order. A drop inside the rows of the group moves a row.
+  const place = (t) => t.at ?? 1e9;
+  loose.sort((a, b) => place(a) - place(b));
   let looseHtml = '';
   if (loose.length) {
     const tc = isCollapsed('p|~terminals', false);
     looseHtml += row(0, { grp: true, twist: tc, name: 'terminals (' + loose.length + ')', act: 't|p|~terminals|0' });
-    if (!tc) for (const t of loose) looseHtml += termRow(t);
+    if (!tc) looseHtml += '<div class="order">' + loose.map(termRow).join('') + '</div>';
   }
   // Ctrl+PageDown and Ctrl+PageUp follow the terminals in the order of the
   // rows, and Continue Next PR the PR rows.
@@ -2134,8 +2140,35 @@ document.addEventListener('click', (ev) => {
   }
 });
 
+// What a drop at the pointer does: the element and the class that show it, and
+// the message for the host. A row of the terminals group moves before another
+// row of that group on its upper half, and after it on its lower half. Else a
+// row postpones on the postponed rows, and a postponed row resumes outside
+// them. Null where the dragged row cannot drop.
+function dropAt(ev) {
+  const over = ev.target.closest('.order .row');
+  const rows = over ? [...document.querySelectorAll('.order .row')].map((el) => el.dataset.drag) : [];
+  if (rows.includes(dragged.key)) {
+    if (over.dataset.drag === dragged.key) return null;
+    const box = over.getBoundingClientRect(), after = ev.clientY > box.top + box.height / 2;
+    const keys = rows.filter((key) => key !== dragged.key);
+    keys.splice(keys.indexOf(over.dataset.drag) + (after ? 1 : 0), 0, dragged.key);
+    return { el: over, cls: after ? 'ins-after' : 'ins-before', message: { type: 'move', keys } };
+  }
+  const drop = ev.target.closest('.drop');
+  if (!drop === !dragged.postponed) return null;
+  return { el: drop, cls: 'drop-on', message: { type: 'postpone', key: dragged.key || dragged.repoPath, on: !!drop } };
+}
+
+// Shows the place of a drop: the postponed rows, or the line between two rows.
+function markDrop(el, cls) {
+  for (const o of document.querySelectorAll('.drop-on, .ins-before, .ins-after')) o.classList.remove('drop-on', 'ins-before', 'ins-after');
+  if (el) el.classList.add(cls);
+}
+
 // A terminal or PR row drags to the postponed rows, which postpones it, or from
-// them to another row, which resumes it. The rows stay in place while the drag runs.
+// them to another row, which resumes it. A row of the terminals group also
+// drags to another place in that group. The rows stay in place while the drag runs.
 document.addEventListener('dragstart', (ev) => {
   const el = ev.target.closest('[data-drag]');
   if (!el) return;
@@ -2146,23 +2179,22 @@ document.addEventListener('dragstart', (ev) => {
 });
 document.addEventListener('dragover', (ev) => {
   if (!dragged) return;
-  const drop = ev.target.closest('.drop');
-  for (const el of document.querySelectorAll('.drop-on')) if (el !== drop) el.classList.remove('drop-on');
-  if (!drop === !dragged.postponed) return;
+  const at = dropAt(ev);
+  markDrop(at && at.el, at && at.cls);
+  if (!at) return;
   ev.preventDefault();
   ev.dataTransfer.dropEffect = 'move';
-  if (drop) drop.classList.add('drop-on');
 });
 document.addEventListener('drop', (ev) => {
   if (!dragged) return;
   ev.preventDefault();
-  const on = !!ev.target.closest('.drop');
-  if (on !== !!dragged.postponed) vscode.postMessage({ type: 'postpone', key: dragged.key || dragged.repoPath, on });
+  const at = dropAt(ev);
+  if (at) vscode.postMessage(at.message);
 });
 document.addEventListener('dragend', () => {
   dragged = null;
   document.body.classList.remove('dragging');
-  for (const el of document.querySelectorAll('.drop-on')) el.classList.remove('drop-on');
+  markDrop(null);
   if (pendingHtml !== null) show(document.getElementById('root'), pendingHtml);
   pendingHtml = null;
 });
@@ -4478,6 +4510,7 @@ const BY_PR_KEY = 'minionHq.byPr'; // the rows follow their PR number in place o
 const SESSION_PIN = 'session:'; // a Claude session's pin key, before its id
 const CODEX_HOLD = 'codex:'; // a Codex terminal's postpone key, before its tmux session name
 const POSTPONED_TERMINALS_KEY = 'minionHq.postponedTerminals'; // the keys of the postponed Claude sessions and Codex terminals without a PR row
+const TERMINAL_ORDER_KEY = 'minionHq.terminalOrder'; // the keys of the Claude sessions and Codex terminals of the terminals group, in the order the user gave them
 const pinnedSession = (key) => key.startsWith(SESSION_PIN) && key.slice(SESSION_PIN.length);
 
 class StatsViewProvider {
@@ -4501,6 +4534,7 @@ class StatsViewProvider {
     this.terminalsSent = null;
     this.terminalRows = new Map(); // the PR row of each terminal at the last push, by terminal key
     this.postponedShells = new Set(); // the keys of the postponed terminals without a Claude session
+    this.terminalOrder = null; // the terminals of the terminals group in the order of the last move in this window, also its plain shells
     this.terminalTimer = null;
     this.refreshPromise = null;
     this.refreshPending = false;
@@ -4753,6 +4787,18 @@ class StatsViewProvider {
     this.push();
   }
 
+  // A drop inside the terminals group gives its terminals their order. A Claude
+  // session and a Codex terminal keep their place across a window restart; a
+  // plain shell keeps it until the window restarts.
+  async moveTerminals(keys) {
+    if (!this.terminalList || !this.store || !Array.isArray(keys)) return;
+    const shown = new Map(userTerminals().map(this.terminalLookup()).map((t) => [t.key, t]));
+    const moved = keys.map((key) => shown.get(key)).filter(Boolean);
+    this.terminalOrder = moved.map((t) => t.hold || t.key);
+    await this.store.update(TERMINAL_ORDER_KEY, moved.map((t) => t.hold).filter(Boolean));
+    this.pushTerminals();
+  }
+
   // A drop of a PR row runs `ci postpone` or `ci resume`, whose mark every
   // listing reads; a postponed PR loses its pin. A failure shows an error.
   async postponePr({ repoPath, name, pr }, on) {
@@ -4877,6 +4923,7 @@ class StatsViewProvider {
     const list = this.terminalList;
     const prs = [...this.data.values(), ...this.landed.values()].filter((r) => r.pr);
     const postponed = new Set([...((this.store && this.store.get(POSTPONED_TERMINALS_KEY)) || []), ...this.postponedShells]);
+    const moved = this.terminalOrder || (this.store && this.store.get(TERMINAL_ORDER_KEY)) || [];
     return (t) => {
       const key = list.track(t), look = list.look(t), session = terminalSessions.get(t);
       const pin = session ? SESSION_PIN + session.id : null;
@@ -4884,7 +4931,7 @@ class StatsViewProvider {
       const hold = pin || (codex ? CODEX_HOLD + codex : null); // keeps the postpone across a window restart
       const match = terminalMatch(t, look, prs);
       const side = !match.row && match.via !== 'shell' && (inSide(look.cwd || '') || SIDE.title.test(look.label));
-      return { key, look, pin, hold, match, side,
+      return { key, look, pin, hold, match, side, at: moved.findIndex((k) => k === hold || k === key),
         postponed: match.row ? match.row.postponed : side ? !this.side() : postponed.has(hold || key) };
     };
   }
@@ -4896,7 +4943,7 @@ class StatsViewProvider {
     const lookup = this.terminalLookup();
     const active = vscode.window.activeTerminal;
     return userTerminals().flatMap((t) => {
-      const { key, look, pin, match, side, postponed } = lookup(t);
+      const { key, look, pin, match, side, at, postponed } = lookup(t);
       if (side && postponed) return [];
       const codex = !!t.creationOptions?.env?.MINION_HQ_CODEX;
       const claude = !codex && runsClaude(t, look);
@@ -4904,7 +4951,7 @@ class StatsViewProvider {
       terminalTrace?.state(t, match, codex ? 'codex' : claude ? 'claude' : 'other', look.label);
       return { key, name: look.label, ...(wait ? { wait } : {}), repoPath: match.row?.repoPath ?? null, active: t === active,
         claude, ...(codex ? { codex } : {}),
-        fable: claude && /fable/i.test(terminalModel(t) || ''), ...(claude && terminalSessions.get(t) ? { pid: terminalSessions.get(t).pid } : {}), pin, ...(side ? { side } : {}), ...(postponed ? { postponed: true } : {}) };
+        fable: claude && /fable/i.test(terminalModel(t) || ''), ...(claude && terminalSessions.get(t) ? { pid: terminalSessions.get(t).pid } : {}), pin, ...(side ? { side } : {}), ...(postponed ? { postponed: true } : {}), ...(at < 0 ? {} : { at }) };
     });
   }
 
@@ -4976,6 +5023,8 @@ class StatsViewProvider {
       else if (repo && repo.pr && !repo.landed) await this.claudeControl(repo);
     } else if (m.type === 'pin') {
       await this.togglePin(m.key);
+    } else if (m.type === 'move') {
+      await this.moveTerminals(m.keys);
     } else if (m.type === 'postpone') {
       const row = this.row(m.key);
       await (row ? this.postponePr(row, !!m.on) : this.postponeTerminal(m.key, !!m.on));

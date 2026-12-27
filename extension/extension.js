@@ -3866,13 +3866,13 @@ function claudeTerminal(cwd, args, env, source = 'claude.restore') {
 
 // New Claude Session (Ctrl+Shift+N): a new claude in the window's first folder,
 // with no PR, so its first prompt decides the PR. The side project's control
-// starts one in its checkout.
-function newClaudeSession(source, cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir()) {
+// starts one in its checkout. args are flags of the claude CLI.
+function newClaudeSession(source, cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir(), args = []) {
   if (!agentExecutable('claude')) {
     vscode.window.showErrorMessage('Minion HQ: the claude CLI is not on PATH or in ~/.local/bin');
     return;
   }
-  showTerminal(claudeTerminal(cwd, [], undefined, source), source);
+  showTerminal(claudeTerminal(cwd, args, undefined, source), source);
 }
 
 // The process start time of pid in clock ticks after boot, or null.
@@ -5339,6 +5339,8 @@ function registerTerminals(context, provider) {
     }),
     { dispose: () => clearInterval(provider.terminalTimer) });
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.new', arg => newClaudeSession(commandSource('claude.new', arg))));
+  context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.claude.newFable',
+    arg => newClaudeSession(commandSource('claude.newFable', arg), undefined, ['--model', 'fable', '--effort', 'xhigh'])));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.finish', () => provider.finishCodex()));
   context.subscriptions.push(vscode.commands.registerCommand('scmDiffStats.codex.new',
     arg => openCodex(null, KYLIE, commandSource('codex.new', arg))));

@@ -222,6 +222,16 @@ test('Claude bindings and background attaches stay distinct from untagged comman
   assert.doesNotMatch(JSON.stringify(f.events), /private/);
 });
 
+test('New Claude Session leaves the model to the shell and the Fable command names it', () => {
+  const f = fixture();
+  for (const command of ['scmDiffStats.claude.new', 'scmDiffStats.claude.newFable']) {
+    f.commands.get(command)(bindings.find(b => b.command === command).args);
+  }
+  assert.deepEqual(f.window.terminals.slice(-2).map(t => [...t.creationOptions.shellArgs]),
+    [['-ic', 'claude'], ['-ic', 'claude --model fable --effort xhigh']]);
+  assert.deepEqual(f.by('create').map(e => e.source), ['claude.new.binding', 'claude.newFable.binding']);
+});
+
 test('a known Codex thread links to the same pane once and reveals no prompt or log path', async () => {
   const f = fixture();
   await f.openCodex(null);

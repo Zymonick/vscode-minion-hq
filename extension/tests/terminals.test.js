@@ -274,6 +274,7 @@ test('the manifest has no Terminals view, keeps the cycling keys, the new-sessio
     ['ctrl+pagedown', 'scmDiffStats.terminal.focusNext', 'terminalFocus && !terminalEditorFocus'],
     ['ctrl+pageup', 'scmDiffStats.terminal.focusPrevious', 'terminalFocus && !terminalEditorFocus'],
     ['ctrl+shift+n', 'scmDiffStats.claude.new', undefined],
+    ['ctrl+shift+f', 'scmDiffStats.claude.newFable', undefined],
     ['ctrl+shift+c', 'scmDiffStats.codex.new', '!terminalTextSelectedInFocused'],
     ['ctrl+shift+j', 'scmDiffStats.claude.continueNext', undefined],
     ['shift+enter', 'workbench.action.terminal.sendSequence', 'terminalFocus'],

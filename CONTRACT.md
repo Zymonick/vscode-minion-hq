@@ -740,6 +740,12 @@ and focuses the terminal. Without the `claude` CLI it shows an error and opens
 no terminal. In a terminal, the key runs the command only when
 `terminal.integrated.commandsToSkipShell` lists `scmDiffStats.claude.new`.
 
+Ctrl+Shift+F (Cmd+Shift+F on a Mac) runs `New Claude Session with Fable`, which
+does the same with `--model fable --effort xhigh` (Simon, 2026-12-27). It
+replaces the VS Code key for Show Search; Ctrl+Shift+H still opens the search
+view. In a terminal, the key needs `scmDiffStats.claude.newFable` in
+`terminal.integrated.commandsToSkipShell`.
+
 Ctrl+Shift+J (Cmd+Shift+J on a Mac) runs `Continue Next PR` in any part of
 the window. It visits `blocked` and `ready to land` PRs with a worktree in
 view order, then [repository order](#repository-order) for rows the view

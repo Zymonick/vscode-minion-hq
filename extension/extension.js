@@ -1463,7 +1463,7 @@ let byPr = false; // rows follow their PR number in place of their group
 let queue = null; // the Queue section: { head, items }
 let sentOrder = null;
 let shownHtml = null;
-let dragged = null; // the terminal whose row the user drags
+let dragged = null; // the terminal or PR row that the user drags
 let pendingHtml = null; // the rows that wait for the end of the drag
 const commitFiles = {};
 const pendingCommitFiles = new Set();
@@ -1693,6 +1693,7 @@ const LANDED = '~landed';
 const SIDE = '~side';
 const HEADER_NAMES = { [PINNED]: 'pinned', [POSTPONED]: 'postponed', [LANDED]: 'landed', [SIDE]: 'Flüstermiete' };
 const isLanded = (r) => !!(r.pr && isLandedStatus(r.pr.status));
+const canDrag = (r) => r.pr && !isLanded(r);
 function groupKey(r) {
   if (r.side || r.term?.side) return SIDE;
   if (r.term) return r.term.postponed ? POSTPONED : PINNED;
@@ -1782,9 +1783,9 @@ function render() {
   const termRow = (t) => row(1, { name: termLabel(t), drag: t.side ? '' : t.key,
     btns: !t.pin || t.postponed || t.side ? '' : pins[t.pin] ? pinControl(t.pin, true) : '<span class="acts">' + pinControl(t.pin, false) + '</span>',
     act: 'x|' + t.key, cls: t.active ? 'term-on' : '' });
-  // A drop in the postponed rows postpones a terminal row. Without them, a drag
+  // A drop in the postponed rows postpones the dragged row. Without them, a drag
   // shows an empty postponed header in their place.
-  let zone = !(loose.length || pinnedTerms.length);
+  let zone = !(loose.length || pinnedTerms.length || rows.some(canDrag));
   const dropZone = () => {
     zone = true;
     return '<div class="drop drop-new">' + row(0, { grp: true, name: 'postponed' }) + '</div>';
@@ -1893,7 +1894,7 @@ function render() {
     h += row(d, { hdr: true, twist: rc, name: prName, tag: behindHtml + prTag(r.pr, r.ci, r.repoPath, waiting), dim: repoDim,
       btns: (termHtml || awayHtml ? '<span class="marks">' + termHtml + awayHtml + '</span>' : '')
         + (acts ? '<span class="acts">' + acts + '</span>' : '') + (pinned ? pinHtml : ''), cols: repoCols, act: 't|' + rid + '|' + rd,
-      cls: own.some((t) => t.active) ? 'term-on' : '' });
+      cls: own.some((t) => t.active) ? 'term-on' : '', drag: canDrag(r) ? r.repoPath : '' });
     if (rc) continue;
 
     // A branch lists uncommitted work inside Vs master instead.
@@ -2132,12 +2133,12 @@ document.addEventListener('click', (ev) => {
   }
 });
 
-// A terminal row drags to the postponed rows, which postpones it, or from them
-// to another row, which resumes it. The rows stay in place while the drag runs.
+// A terminal or PR row drags to the postponed rows, which postpones it, or from
+// them to another row, which resumes it. The rows stay in place while the drag runs.
 document.addEventListener('dragstart', (ev) => {
   const el = ev.target.closest('[data-drag]');
   if (!el) return;
-  dragged = terminals.find((t) => t.key === el.dataset.drag) || null;
+  dragged = terminals.find((t) => t.key === el.dataset.drag) || repos.find((r) => r.repoPath === el.dataset.drag) || null;
   ev.dataTransfer.effectAllowed = 'move';
   ev.dataTransfer.setData('text/plain', el.dataset.drag);
   document.body.classList.add('dragging');
@@ -2155,7 +2156,7 @@ document.addEventListener('drop', (ev) => {
   if (!dragged) return;
   ev.preventDefault();
   const on = !!ev.target.closest('.drop');
-  if (on !== !!dragged.postponed) vscode.postMessage({ type: 'postpone', key: dragged.key, on });
+  if (on !== !!dragged.postponed) vscode.postMessage({ type: 'postpone', key: dragged.key || dragged.repoPath, on });
 });
 document.addEventListener('dragend', () => {
   dragged = null;
@@ -4660,10 +4661,33 @@ class StatsViewProvider {
         ...(await readTmuxState(CODEX_SOCKET)).sessions.map((s) => CODEX_HOLD + s.name)]);
       const kept = (this.store.get(POSTPONED_TERMINALS_KEY) || []).filter((k) => k !== t.hold && live.has(k));
       await this.store.update(POSTPONED_TERMINALS_KEY, on ? [...kept, t.hold] : kept);
-      const pins = { ...(this.store.get(PINS_KEY) || {}) };
-      if (on && t.pin && delete pins[t.pin]) await this.store.update(PINS_KEY, pins);
+      if (on) await this.dropPin(t.pin);
     }
     this.push();
+  }
+
+  // A drop of a PR row runs `ci postpone` or `ci resume`, whose mark every
+  // listing reads; a postponed PR loses its pin. A failure shows an error.
+  async postponePr({ repoPath, name, pr }, on) {
+    if (!pr) return;
+    const verb = on ? 'postpone' : 'resume';
+    const error = await new Promise((resolve) => cp.execFile(KYLIE + '/scripts/ci', [verb, String(pr.serial)],
+      { cwd: KYLIE, timeout: 15000 }, (err, stdout, stderr) => resolve(err && (stderr.trim() || err.message))));
+    if (error) {
+      log(verb + ': ' + name + ': ' + error);
+      vscode.window.showErrorMessage(`Could not ${verb} ${name}: ${error}`);
+      return;
+    }
+    if (on) await this.dropPin(repoPath);
+    const row = this.row(repoPath);
+    if (row) row.postponed = on; // the row moves before the scan reads the mark
+    this.push();
+    this.refresh();
+  }
+
+  async dropPin(key) {
+    const { [key]: pin, ...pins } = this.store.get(PINS_KEY) || {};
+    if (pin) await this.store.update(PINS_KEY, pins);
   }
 
   // What the Claude control of a PR row does; a failure shows an error.
@@ -4866,7 +4890,8 @@ class StatsViewProvider {
     } else if (m.type === 'pin') {
       await this.togglePin(m.key);
     } else if (m.type === 'postpone') {
-      await this.postponeTerminal(m.key, !!m.on);
+      const row = this.row(m.key);
+      await (row ? this.postponePr(row, !!m.on) : this.postponeTerminal(m.key, !!m.on));
     } else if (m.type === 'case') {
       const repo = this.row(m.repoPath);
       if (!repo || !repo.pr || !repo.pr.caseNumber) return;

@@ -122,7 +122,9 @@ test('landed PRs follow last under an open landed header; a row without a worktr
   receive({ data: { type: 'data', repos: [row('/w/kylie', null), row('/w/pr-3', { serial: 3, status: 'wip', group: 'invoice' }),
     row('/w/pr-4', { serial: 4, status: 'deployed', group: 'invoice' }), row('/w/pr-5', { serial: 5, status: 'wip' }),
     landed(9, files), landed(10, files)], terminals } });
-  const names = (html) => [...html.matchAll(/<span class="name">([^<]*)/g)].map((m) => m[1]);
+  // The postponed drop zone shows only during a drag.
+  const names = (html) => [...html.replace(/<div class="drop drop-new">.*?<\/div><\/div>/, '')
+    .matchAll(/<span class="name">([^<]*)/g)].map((m) => m[1]);
   assert.deepEqual(names(root.innerHTML), ['kylie', 'invoice (1)', '', 'no group (1)', '', 'landed (2)', '', '']);
   assert.match(root.innerHTML, /data-act="t\|p\|~landed\|0">.*landed \(2\)/, 'the landed header starts open');
   assert.ok(!root.innerHTML.includes('/w/pr-10'), 'a landed row without a terminal is hidden');

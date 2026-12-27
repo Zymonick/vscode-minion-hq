@@ -12,17 +12,20 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 // window's terminals, a HOME that holds the record of Claude sessions, and a
 // tmux that lists the Codex sessions of tmux.out.
 function host(stored = {}) {
-  const infos = [], sent = [];
+  const infos = [], sent = [], errors = [], ci = { calls: [], error: null };
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'minion-hq-pins-'));
   const bin = path.join(home, 'bin'), tmuxOut = path.join(home, 'tmux.out');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'tmux'), `#!/bin/sh\n[ -f '${tmuxOut}' ] || exit 1\nexec /bin/cat '${tmuxOut}'\n`, { mode: 0o755 });
-  const vscode = { window: { terminals: [], createOutputChannel: () => ({ appendLine() {} }), showInformationMessage: (m) => infos.push(m) } };
+  const vscode = { window: { terminals: [], createOutputChannel: () => ({ appendLine() {} }), showInformationMessage: (m) => infos.push(m), showErrorMessage: (m) => errors.push(m) } };
+  // No test runs the real scripts/ci: its calls are recorded, and ci.error fails them.
+  const childProcess = { ...require('node:child_process'), execFile: (cmd, args, options, done) => (cmd.endsWith('/scripts/ci')
+    ? (ci.calls.push([...args]), done(ci.error, '', '')) : require('node:child_process').execFile(cmd, args, options, done)) };
   const { StatsViewProvider, terminalSessions, writeRestoreRecord } = vm.runInNewContext(
     source + '\n({ StatsViewProvider, terminalSessions, writeRestoreRecord });', {
       module: { exports: {} }, Buffer, setTimeout, clearTimeout,
       process: Object.assign(Object.create(process), { env: { ...process.env, HOME: home, PATH: bin } }),
-      require: (name) => (name === 'vscode' ? vscode : require(name)),
+      require: (name) => (name === 'vscode' ? vscode : name === 'child_process' ? childProcess : require(name)),
     });
   const provider = new StatsViewProvider();
   provider.store = { get: (key) => stored[key], update: async (key, value) => { stored[key] = plain(value); } };
@@ -43,7 +46,7 @@ function host(stored = {}) {
   };
   const record = (ids) => writeRestoreRecord(ids.map((id) => ({ id, cwd: home })));
   const codexSessions = (names) => fs.writeFileSync(tmuxOut, names.map((n) => `S\t${n}\t1\t1\t1\n`).join(''));
-  return { provider, stored, infos, session, record, codexSessions, vscode, sent, pins: () => plain(sent.at(-1).pins) };
+  return { provider, stored, infos, errors, ci, session, record, codexSessions, vscode, sent, pins: () => plain(sent.at(-1).pins) };
 }
 
 test('a click pins or unpins a PR row; any number of rows can be pinned', async () => {
@@ -338,4 +341,50 @@ test('a terminal row drags to the postponed rows and back, and the rows wait for
   v.on.drop(event(target(null, null)));
   assert.deepEqual(plain(v.posted.at(-1)), { type: 'postpone', key: '2', on: false });
   v.on.dragend();
+});
+
+test('a PR row postpones and resumes with scripts/ci and loses its pin; a failure shows an error and the row stays', async () => {
+  const h = host();
+  let scans = 0;
+  h.provider.refresh = () => { scans++; };
+  const postponed = () => plain(h.sent.at(-1).repos).filter((r) => r.postponed).map((r) => r.name);
+  await h.provider.onMessage({ type: 'pin', key: '/w/pr-3' });
+  await h.provider.onMessage({ type: 'postpone', key: '/w/pr-3', on: true });
+  assert.deepEqual(h.ci.calls, [['postpone', '3']]);
+  assert.deepEqual(postponed(), ['pr-3']);
+  assert.deepEqual(h.stored['minionHq.pins'], {}, 'the pin does not return when the PR resumes');
+  await h.provider.onMessage({ type: 'postpone', key: '/w/pr-3', on: false });
+  assert.deepEqual(h.ci.calls.at(-1), ['resume', '3']);
+  assert.deepEqual(postponed(), []);
+  assert.equal(scans, 2);
+
+  h.ci.error = new Error('refused');
+  await h.provider.onMessage({ type: 'postpone', key: '/w/pr-5', on: true });
+  assert.deepEqual(h.errors, ['Could not postpone pr-5: refused']);
+  assert.deepEqual(postponed(), []);
+  h.ci.calls.length = 0;
+  await h.provider.onMessage({ type: 'postpone', key: '/w/kylie', on: true });
+  assert.deepEqual(h.ci.calls, [], 'Kylie cannot be postponed');
+});
+
+test('a PR row that has not landed drags to the postponed rows and back', () => {
+  const v = view();
+  const zone = { classList: { add() {}, remove() {} } };
+  const target = (drag, drop) => ({ closest: (selector) => (selector === '[data-drag]' ? drag && { dataset: { drag } }
+    : selector === '.drop' ? drop : null) });
+  const event = (t) => ({ target: t, preventDefault() {}, dataTransfer: { setData() {} } });
+  const drag = (from, to) => {
+    v.on.dragstart(event(target(from)));
+    v.on.drop(event(target(null, to)));
+    v.on.dragend();
+    return plain(v.posted.at(-1));
+  };
+  v.send({ type: 'data', pins: {}, repos: [row('kylie'), row('pr-3'), row('pr-5', { postponed: true }),
+    row('pr-7', { pr: { serial: 7, status: 'landed' } })] });
+  v.click({ target: { closest: (selector) => (selector === '.row' ? { dataset: { act: 't|p|~postponed|1' } } : null) } });
+  assert.deepEqual([...v.root.innerHTML.matchAll(/data-drag="([^"]*)"/g)].map((m) => m[1]), ['/w/pr-3', '/w/pr-5']);
+  assert.deepEqual(drag('/w/pr-3', zone), { type: 'postpone', key: '/w/pr-3', on: true });
+  assert.deepEqual(drag('/w/pr-5', null), { type: 'postpone', key: '/w/pr-5', on: false });
+  v.send({ type: 'data', pins: {}, repos: [row('kylie'), row('pr-3')] });
+  assert.match(v.root.innerHTML, /drop-new/, 'without a terminal row, a PR row also has a drop target');
 });

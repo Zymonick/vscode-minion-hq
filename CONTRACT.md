@@ -43,12 +43,14 @@ does the next PR row that the terminal joins.
 A PR that `ci postpone` marks with `.ci/pr-N.postponed` leaves its group and
 follows last, after `no group`, under one `postponed` header with its row
 count. That header starts collapsed until the user opens it.
-The user drags a terminal row without a PR row onto the `postponed` header or
-its rows to postpone it, and a postponed terminal row onto any other row to
-resume it (Simon, 2026-12-21). While such a drag runs, the rows do not change,
-and without a `postponed` header an empty one shows in its place as the drop
-target. A postponed terminal row follows the postponed PRs under that header,
-in opening order, without a pin control; a pinned session loses its pin. A
+The user drags a terminal row without a PR row (Simon, 2026-12-21) or a PR row
+that has not landed (Simon, 2026-12-27) onto the `postponed` header or its rows
+to postpone it, and a postponed row onto any other row to resume it. For a PR
+row, the drop runs `ci postpone` or `ci resume`; a failure shows an error and
+the row stays. While a drag runs, the rows do not change, and without a
+`postponed` header an empty one shows in its place as the drop target. A
+postponed terminal row follows the postponed PRs under that header, in opening
+order, without a pin control; a pinned session loses its pin. A
 Claude session stays postponed while the host's record of Claude sessions
 holds it, and a Codex terminal while its tmux session runs, also across a
 window restart, in the extension's global state on this machine; a plain shell

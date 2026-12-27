@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { stripVTControlCharacters } = require('util');
 
 const REPO_CONCURRENCY = 2;
 const MAX_UNTRACKED_BYTES = 5 * 1024 * 1024;
@@ -3037,10 +3038,10 @@ class PromptLog {
       const found = p.item.content.map(promptImage), images = found.filter(Boolean);
       const text = p.item.content.map((part, i) => part?.type === 'text' ? part.text
         : /image/i.test(part?.type) ? !found[i] && '[Image]' : part?.name).filter(Boolean).join('\n');
-      this.rows.push({ at, text: text || (images.length ? '' : '[Attachment]'), images, turn: p.turn_id,
+      this.rows.push({ uuid: crypto.randomUUID(), at, text: text || (images.length ? '' : '[Attachment]'), images, turn: p.turn_id,
         blocks: AUTOMATIC_PROMPT.test(text) ? automaticBlocks(text) : undefined });
     } else if (p?.type === 'user_message' && typeof p.message === 'string') {
-      this.rows.push({ at, text: p.message || '[Attachment]' });
+      this.rows.push({ uuid: crypto.randomUUID(), at, text: p.message || '[Attachment]' });
     }
   }
 
@@ -3162,6 +3163,72 @@ class ClaudePromptLog extends PromptLog {
 // to the message that the file `jump` names.
 const JUMP_KEY = '\x1b[24;8~';
 
+// In fullscreen Codex the composer changes style immediately after the arrow.
+// History styles the arrow and space together. Line zero can be a pinned
+// copy of an earlier prompt or the last line of the preceding page.
+function codexScreen(output) {
+  const [state, ...lines] = (output || '').split('\n');
+  const live = /^(%\d+) (\d+) codex 1 0 (.*)$/.exec(state);
+  const composer = lines.findIndex(line => /^(?:\x1b\[[\d;]*m)*›\x1b\[/.test(line));
+  if (!live || composer < 4) return null;
+  const body = lines.slice(0, composer).map(stripVTControlCharacters);
+  const prompts = [];
+  for (let y = 1; y < body.length; y++) {
+    if (body[y].startsWith('› ')) prompts.push({ y, text: body[y].slice(2).trim() });
+  }
+  const bottom = !body.some(line => /↓ (Back to bottom|Bottom)( · esc)?\s*$/.test(line) || line.trim() === '↓');
+  return { pane: live[1], pid: Number(live[2]), title: live[3], prompts, bottom, body: body.join('\n') };
+}
+
+// Codex owns its scrollback. Page from the start so two identical prompts
+// have distinct positions. The last page can overlap by more than one line,
+// so count it from the end. Check the visible text against the selected row.
+async function revealCodexPrompt(key, rows, index, current) {
+  const tmux = agentExecutable('tmux');
+  if (!tmux || !/^(pr-[1-9]\d*|new-[a-f0-9]+)$/.test(key)) return false;
+  const run = (...args) => readOut(tmux, ['-L', CODEX_SOCKET, ...args]);
+  const target = '=' + key + ':';
+  const capture = async () => codexScreen(await run('display-message', '-p', '-t', target,
+    '#{pane_id} #{pane_pid} #{pane_current_command} #{alternate_on} #{pane_in_mode} #{pane_title}',
+    ';', 'capture-pane', '-ep', '-t', target));
+  const until = Date.now() + 8000;
+  async function move(screen, ...keys) {
+    if (await run('send-keys', '-t', screen.pane, ...keys) === null) return null;
+    // tmux acknowledges the key before Codex has redrawn the screen.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 45));
+      if (!current() || Date.now() >= until) return null;
+      const next = await capture();
+      if (!next || !current(next)) return null;
+      if (next.body !== screen.body) return next;
+    }
+    return keys[0] === 'C-Home' ? screen : null;
+  }
+  const text = rows[index].text.trim();
+  const matches = mark => mark?.text && text.startsWith(mark.text);
+  let screen = await capture();
+  if (!screen || !current(screen)) return false;
+  if (!screen.bottom && index === rows.length - 1) screen = await move(screen, 'C-End');
+  if (screen?.bottom && matches(screen.prompts.at(index - rows.length))) return true;
+  let start = 0;
+  if (screen) screen = await move(screen, 'C-Home');
+  while (screen) {
+    if (screen.bottom) start = rows.length - screen.prompts.length;
+    const mark = screen.prompts[index - start];
+    if (matches(mark)) {
+      // Move the prompt near the top with wheel events. At the end Codex
+      // already shows the entire available reply.
+      if (mark.y <= 2 || screen.bottom) return true;
+      const result = await move(screen, '-N', String(mark.y - 2), '-l', '\x1b[<65;3;3M');
+      return !!result?.prompts.some(matches);
+    }
+    start += screen.prompts.length;
+    if (screen.bottom || index < start) return false;
+    screen = await move(screen, 'PageDown');
+  }
+  return false;
+}
+
 // The id predates the Claude prompts. VS Code keeps the place of the view by its id.
 const PROMPTS_VIEW = 'scmDiffStats.codex.prompts';
 
@@ -3279,12 +3346,32 @@ class Prompts {
     this.provider.updateTerminalWatch();
   }
 
-  // Show a prompt of the list in its Claude terminal. A Codex row has no uuid.
+  // A click names only a row in this log. Never use text from the webview as
+  // terminal input, or let a delayed click reach a different session.
   jump(uuid) {
-    if (!this.log?.rows.some(r => r.uuid === uuid)) return;
+    const log = this.log;
+    const index = log?.rows.findIndex(r => r.uuid === uuid) ?? -1;
+    if (index < 0) return;
+    if (this.key) return this.jumpCodex(log, index);
     fs.writeFileSync(path.join(path.dirname(restoreFile()), 'jump'), uuid);
     showTerminal(this.terminal, 'prompts.jump');
     this.terminal.sendText(JUMP_KEY, false);
+  }
+
+  async jumpCodex(log, index) {
+    const { terminal, key } = this;
+    const pid = this.provider.terminalList.panes.get('-L ' + CODEX_SOCKET + '\n=' + key)?.pid;
+    const request = this.jumping = Symbol();
+    const rows = log.rows.slice();
+    const current = screen => this.jumping === request && this.log === log
+      && log.rows.length === rows.length && log.rows[index] === rows[index]
+      && this.view?.visible && vscode.window.activeTerminal === terminal && !terminal.exitStatus
+      && (!screen || (screen.pid === pid && promptFile(screen, this.logs, promptNames(this.index)) === log.file));
+    if (!current()) return;
+    showTerminal(terminal, 'prompts.jump');
+    if (!await revealCodexPrompt(key, rows, index, current) && current()) {
+      vscode.window.showInformationMessage('Minion HQ: Cannot find this prompt in the active Codex transcript.');
+    }
   }
 
   // The agent of a terminal: its Codex key, or its Claude session at the last scan.

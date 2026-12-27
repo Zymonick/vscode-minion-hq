@@ -42,7 +42,7 @@ function fixture(t, clock = Date) {
     return {creationOptions:{env:{MINION_HQ_CODEX:key}}};
   });
   panel.loaded([], new Map(files.map((f,i) => [f,i+1])));
-  return {...api, window:vscode.window, commands, home, files, view, panel, posted, terminals, provider, intervals};
+  return {...api, context, window:vscode.window, commands, home, files, view, panel, posted, terminals, provider, intervals};
 }
 
 test('only Minion HQ Codex terminals reveal the secondary sidebar, without focus or a stale reveal', async t => {
@@ -136,6 +136,83 @@ test('a revert drops all user inputs of the reverted turn and renumbers its repl
   const update = await log.read();
   assert.equal(update.reset,true);
   assert.deepEqual(plain(update.rows).map(r=>r.text),['first','replacement']);
+});
+
+const frame = (body, state = '%17 1 codex 1 0 shared') =>
+  state + '\n' + body + '\n\n\x1b[1m›\x1b[0m unsent draft\n';
+const latest = frame('› Ok\n  answer\n\n› last\n  answer');
+const first = frame('  OpenAI Codex\n\n\x1b[1;2m› \x1b[0mOk\n  answer\n  ↓ Back to bottom · esc');
+const next = frame('› Ok\n  answer\n\n› two lines\n  second\n\n› Ok\n  ↓ Back to bottom · esc');
+
+async function jumpFixture(t) {
+  const { context, panel, terminals, window, files, view, posted } = fixture(t);
+  const screens = [], sent = [], notices = [], focused = [];
+  context.setTimeout = done => done();
+  context.agentExecutable = cmd => cmd;
+  context.readOut = async (cmd, args) => {
+    assert.equal(cmd, 'tmux');
+    assert.deepEqual(plain(args.slice(0, 2)), ['-L','minion-codex']);
+    if (args[2] === 'display-message') {
+      assert.equal(args[5], '=new-0:');
+      assert.deepEqual(plain(args.slice(-4)), ['capture-pane','-ep','-t','=new-0:']);
+      assert.ok(screens.length, 'unexpected capture');
+      return screens.shift();
+    }
+    assert.deepEqual(plain(args.slice(2, 5)), ['send-keys','-t','%17']);
+    sent.push(plain(args.slice(5)));
+    return '';
+  };
+  window.showInformationMessage = message => notices.push(message);
+  window.activeTerminal = terminals[0];
+  terminals[0].show = preserveFocus => focused.push(preserveFocus);
+  fs.writeFileSync(files[0], record({type:'user_message',message:'Ok'}) + user('two lines\nsecond','b')
+    + user('Ok','c') + user('last','d'));
+  panel.resolveWebviewView(view);
+  await panel.select(terminals[0]);
+  await t.waitFor(() => assert.equal(posted.at(-1).rows.length,4));
+  const ids = posted.at(-1).rows.map(row => row.uuid);
+  return { panel, ids, screens, sent, notices, focused, window, terminals, view, files };
+}
+
+test('a Codex jump counts duplicate prompts once, skips the pinned header and never sends prompt text', async t => {
+  const {panel, ids, screens, sent, notices, focused} = await jumpFixture(t);
+  assert.equal(new Set(ids).size, 4);
+  screens.push(latest, first, first, next, frame('› two lines second\n\n› Ok\n  answer\n  ↓ Back to bottom · esc'));
+  await panel.jump(ids[2]);
+  assert.deepEqual(sent, [['C-Home'], ['PageDown'], ['-N','4','-l','\x1b[<65;3;3M']]);
+  screens.push(first, latest);
+  await panel.jump(ids[3]);
+  assert.deepEqual(sent.at(-1), ['C-End']);
+  screens.push(latest);
+  await panel.jump(ids[3]);
+  assert.equal(sent.length, 4);
+  assert.deepEqual(focused, [undefined, undefined, undefined]);
+  assert.deepEqual(notices, []);
+});
+
+test('a click cannot jump to an old row, a shell, a dialog or a replacement pane', async t => {
+  const {panel, ids, screens, sent, notices, focused, files, view} = await jumpFixture(t);
+  fs.appendFileSync(files[0], record({type:'thread_rolled_back', num_turns:1}) + user('replacement','d'));
+  await panel.refresh();
+  view.webview.receive({jump:ids[3]});
+  view.webview.receive({jump:'untrusted'});
+  assert.deepEqual(focused, []);
+  screens.push(frame('one\ntwo\nthree','%17 1 bash 1 0 shared'), '%17 1 codex 1 0 shared\nquestion\n',
+    frame('one\ntwo\nthree','%18 2 codex 1 0 shared'), null);
+  for (let i = 0; i < 4; i++) await panel.jump(ids[0]);
+  assert.deepEqual(sent, []);
+  assert.equal(notices.length,4);
+});
+
+test('a terminal switch or another click cancels pending Codex navigation', async t => {
+  const {panel, ids, screens, sent, notices, window, terminals} = await jumpFixture(t);
+  screens.push(latest, latest, latest);
+  await Promise.all([panel.jump(ids[0]), panel.jump(ids[3])]);
+  const pending = panel.jump(ids[0]);
+  window.activeTerminal = terminals[1];
+  await pending;
+  assert.deepEqual(sent, []);
+  assert.deepEqual(notices, []);
 });
 
 test('a delayed read cannot show an earlier terminal, or leak into Claude', async t => {

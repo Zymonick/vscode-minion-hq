@@ -391,8 +391,8 @@ local times. Show each prompt in full. Show its pasted images below the text, at
 most as wide as the view and 240 px high. A click opens the image in full size
 under [Editor placement](#editor-placement), from a private copy in the
 temporary folder. Show `[Image]` for a Codex image whose file is gone. Load
-images only from the log. Treat text as plain text. Send no input to the terminal
-except the jump key below.
+images only from the log. Treat text as plain text. Send only the navigation
+input below on a prompt click. Keep the draft intact.
 Exclude instructions, replies, tool results and subagent logs. For Claude, a
 prompt has the origin human, or a plugin that speaks as the person; show a
 slash command as typed and leave out the blocks that Claude Code adds. A
@@ -401,16 +401,25 @@ new prompts at the end, and keep the position of a reader above the end.
 Read complete new records after the initial read. A rewind removes the
 reverted turns. Keep the list in memory only.
 
-A click on a Claude prompt scrolls the terminal to that prompt and gives the
-terminal focus (Simon, 2026-12-24). A click on an image or a text selection
-does not scroll. Write the message ID to `~/.local/state/minion-hq/jump`, then
+A click on a prompt scrolls the terminal to that prompt and gives the
+terminal focus. A click on an image or a text selection does not scroll.
+
+For Claude, write the message ID to `~/.local/state/minion-hq/jump`, then
 send Ctrl+Shift+Alt+F12: Claude Code lets a mod move the transcript only in
 answer to a key. The mod `lean-view` of business-operations `agent-config` takes
 the key, so it changes no draft, and scrolls to the message. While Claude shows
 a question or a dialog, the click does not scroll. The mod shows a message when
 it cannot scroll: Claude did not answer the key within 50 ms, or it restarted
 after a compaction and no longer has the earlier prompts.
-Codex has no jump to a message, so its prompts take no click.
+
+For fullscreen Codex, use the position of the prompt in the active log and
+check its visible text in the same tmux pane. Ignore the pinned prompt at
+the top and the draft. Count from the start of the transcript, or from the
+end on the last page. Use only Ctrl+Home, Page Down, Ctrl+End and wheel
+events. Read the pane only for the click. Keep no screen content after it.
+Stop on a new click, a terminal or thread change, or a change to the list.
+If the prompt is unavailable or the search takes more than eight seconds,
+show a notice. Never type a search term or submit a prompt.
 
 Show who wrote each text (Simon, 2026-12-24). The text that the person typed
 is plain. Show other text in a coloured block with its writer:

@@ -1853,9 +1853,9 @@ function render() {
     }).join('');
     // A session without a terminal in this window opens with the click of its kind.
     const away = r.pr ? awaySessions(agents[r.repoPath] || [], own) : [];
-    const awayHtml = away.map((a) => agentMark({ codex: a.kind === 'codex', fable: a.fable }, a.waiting || a.idle ? 'idle' : 'work',
+    const awayHtml = away.map((a) => agentMark({ codex: a.kind === 'codex', fable: a.fable }, a.waiting || a.idle ? 'idle' : a.wait ? 'wait' : 'work',
       ' data-' + a.kind + '="' + esc(r.repoPath) + '"', (a.kind === 'codex' ? 'Codex' : 'Claude') + (a.name ? ' “' + a.name + '”' : '')
-        + ' (pid ' + a.pid + ')' + (a.fable ? ' · Fable' : '') + ': no terminal in this window; a click opens it')).join('');
+        + ' (pid ' + a.pid + ')' + (a.fable ? ' · Fable' : '') + ': no terminal in this window; a click opens it', a.wait ? waitText(a.wait) : '')).join('');
     // Each PR opens its Claude session in a VS Code terminal. A kind with a mark
     // on the row has no start control: the mark opens its session.
     // The control of the agent that did not work last on the PR is grey (Simon, 2026-12-14).
@@ -2259,7 +2259,7 @@ function claudeSession(c, repoPaths) {
   // pid-reuse guard: the record must describe this very process
   if (!meta.sessionId || !meta.cwd || (meta.procStart && String(meta.procStart) !== String(c.start))) return null;
   const name = meta.name || '';
-  return { name, idle: meta.status === 'idle', fable: /fable/i.test(sessionModel({ id: meta.sessionId, cwd: meta.cwd }) || ''),
+  return { name, idle: meta.status === 'idle', wait: timerWait(meta.sessionId), fable: /fable/i.test(sessionModel({ id: meta.sessionId, cwd: meta.cwd }) || ''),
     repo: PR_TITLE.test(name) ? prRepo(name, repoPaths) : transcriptRepo(home, meta, repoPaths) || cwdRepo(c.cwd, repoPaths) };
 }
 
@@ -2385,7 +2385,7 @@ function scanAgents(repoPaths, candidates = agentProcesses(), logs = codexLogs(c
       : agentPids.has(c.ppid) || (c.server && !loaded.has(c.pid)) ? null
         : { repo: PR_TITLE.test(title) ? prRepo(title, repoPaths) : cwdRepo(c.cwd, repoPaths), name: title };
     if (s && s.repo) (map[s.repo] = map[s.repo] || []).push({ pid: c.pid, kind: c.kind, name: s.name,
-      ...(s.idle ? { idle: true } : {}), ...(s.fable ? { fable: true } : {}) });
+      ...(s.idle ? { idle: true } : {}), ...(s.wait ? { wait: s.wait } : {}), ...(s.fable ? { fable: true } : {}) });
   }
   // A Codex thread of a PR names its worktree, whatever folder Codex runs in.
   for (const [repo, threads] of Object.entries(codexThreads(logs, repoPaths))) {
@@ -3294,6 +3294,11 @@ function scheduledWait(session, cache) {
   return minutesLeft(next);
 }
 
+// kylie-waits records the moment that the background shells of a session sleep until.
+function timerWait(id) {
+  try { return minutesLeft(JSON.parse(fs.readFileSync(claudeWaitFile(id + '.timer'))).until * 1000); } catch { /* no shell sleeps */ }
+}
+
 // The helper keys a held wait by the Claude process, which can be below
 // the terminal's shell. Its waiter must still be the session of that process.
 function claudeWaitLabel(label, session, cache) {
@@ -3306,7 +3311,7 @@ function claudeWaitLabel(label, session, cache) {
   }
   const blocked = /\[blocked: awaiting pr ([1-9]\d*)\]/i.exec(label);
   if (blocked) return 'PR ' + blocked[1];
-  if (session) return scheduledWait(session, cache);
+  if (session) return scheduledWait(session, cache) || timerWait(session.id);
 }
 
 class Prompts {

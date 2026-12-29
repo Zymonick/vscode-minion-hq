@@ -700,7 +700,9 @@ clock. It changes neither the terminal title nor the PR that owns the row.
 
 For Claude, use the current session's PR or time from
 `~/.claude/kylie-waits/<pid>.json`, then an explicit `[blocked: awaiting pr N]`
-in the title, then the next fixed one-time wakeup in `<session>.wakeups.json`.
+in the title, then the next fixed one-time wakeup in `<session>.wakeups.json`,
+then the time in `<session>.timer.json`, until which the background shells of
+the session only sleep (Simon, 2026-12-29).
 For Codex, use the target of the command or live helper below. A clock without
 a known target or time stays alone. Use the existing terminal refresh.
 
@@ -840,7 +842,8 @@ is the Claude or the Codex click of the PR. A Claude terminal stands for the
 scanned session of its session process, and a `claude attach` terminal for its
 background session. A terminal without such a process, such as a Codex
 terminal, stands for one scanned session of its kind. A Claude session waits for a prompt when its
-session record has the status `idle`. The row `kylie` shows no mark: the
+session record has the status `idle`, and waits for a time while its
+`<session>.timer.json` names a later one. The row `kylie` shows no mark: the
 terminal rows show its sessions.
 
 Each session marks only its PR:

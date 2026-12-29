@@ -208,12 +208,13 @@ test('a session without a terminal in this window has a mark that opens it, and 
     const from = root.innerHTML.indexOf('data-act="t|r|/w/pr-' + n + '|1"'), to = root.innerHTML.indexOf('<div class="row', from);
     return root.innerHTML.slice(from, to < 0 ? undefined : to);
   };
-  receive({ data: { type: 'data', repos: [row(7), row(8), row(9), row(10)], pins: { '/w/pr-9': 5 }, terminals: [
+  receive({ data: { type: 'data', repos: [row(7), row(8), row(9), row(10), row(11)], pins: { '/w/pr-9': 5 }, terminals: [
     { key: '1', name: '◐ pr-7 work', repoPath: '/w/pr-7', claude: true, pid: 71 },
     { key: '2', name: '✳ pr-8 attached', repoPath: '/w/pr-8', claude: true },
   ], agents: {
     '/w/pr-7': [{ kind: 'claude', pid: 71, name: 'pr-7 work' }, { kind: 'claude', pid: 72, name: 'pr-7 job', idle: true, fable: true }, { kind: 'codex', pid: 73, name: '' }],
     '/w/pr-8': [{ kind: 'claude', pid: 81, name: 'pr-8 attached' }],
+    '/w/pr-11': [{ kind: 'claude', pid: 85, name: 'pr-11 sleeps', wait: '261 min' }],
     '/w/pr-10': [{ kind: 'codex', pid: 91, name: 'pr-10: fix', waiting: true }],
   } } });
 
@@ -222,6 +223,7 @@ test('a session without a terminal in this window has a mark that opens it, and 
   assert.match(pr7, /<span class="mark mark-fable mark-idle" data-claude="\/w\/pr-7" title="Claude “pr-7 job” \(pid 72\) · Fable: no terminal in this window; a click opens it">/);
   assert.match(pr7, /<span class="mark mark-codex mark-work" data-codex="\/w\/pr-7" title="Codex \(pid 73\): no terminal/);
   assert.equal([...pr7.matchAll(/class="mark /g)].length, 3, 'one mark for each of the three sessions');
+  assert.match(cut(11), /<span class="mark mark-claude mark-wait" data-claude="\/w\/pr-11"[^>]*><svg [^>]*aria-label="Wait">.*?<span class="long">261 min<\/span>/, 'a session whose shells sleep has a clock');
   assert.doesNotMatch(pr7, /class="(claude|codex)/, 'a row with an agent terminal has no start control');
   assert.match(pr7, /<span class="acts"><span class="pin" data-pin="\/w\/pr-7"/, 'the pin of an unpinned row shows under the mouse');
 

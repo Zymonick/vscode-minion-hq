@@ -486,6 +486,24 @@ test('a scheduled Claude clock shows the next fixed wakeup across New Year and d
   assert.equal(wait(), undefined);
 });
 
+test('a clock shows the minutes until the background shells of the session stop their sleep', async (t) => {
+  let now = new Date(2026, 11, 29, 16, 0).getTime();
+  const f = fixture(t, class extends Date { static now() { return now; } });
+  f.provider.terminalList = new f.TerminalList();
+  const id = '11111111-1111-4111-8111-111111111111';
+  f.live(id, process.pid);
+  f.terminals.push(f.terminal('⏰ till check', process.pid));
+  await f.claudeTerminalSessions();
+  const wait = () => f.provider.terminals()[0].wait;
+  assert.equal(wait(), undefined);
+  const dir = path.join(f.env.HOME, '.claude', 'kylie-waits');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, id + '.timer.json'), JSON.stringify({ until: now / 1000 + 15600.5 }));
+  assert.equal(wait(), '261 min');
+  now += 15601000;
+  assert.equal(wait(), undefined, 'the sleep is over');
+});
+
 test("a terminal's Claude session has the model of its last reply, read again when the transcript grows", async (t) => {
   const f = fixture(t);
   const id = '11111111-1111-4111-8111-111111111111';
